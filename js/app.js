@@ -1,7 +1,8 @@
-import { venues } from './venues/registry.js?v=5';
+import { renderBeverage } from './beverage.js?v=6';
+import { venues } from './venues/registry.js?v=6';
 import {
   createDirectory, createStudio, validDirectory, groups, ungrouped, dot, dietary, downloadFile,
-} from './seating.js?v=5';
+} from './seating.js?v=6';
 
 const paths = {
   userPlus: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM19 7v6m-3-3h6',
@@ -9,6 +10,7 @@ const paths = {
   list: 'M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3M9 2h6v4H9ZM8 14l3 3 5-6',
   wallet: 'M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6m18 6h-5a2 2 0 0 0 0 4h5',
   utensils: 'M3 3v5a4 4 0 0 0 8 0V3M7 3v18M20 21V3c-4 0-5 5-5 10h5',
+  wine: 'M7 3h10l1 5a6.1 6.1 0 1 1-12 0ZM6 8c5-3 7 3 12 0M12 15v6m-4 0h8',
   cloud: 'M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.4 10 4.2 4.2 0 0 1 18 18M8 14l3 3 5-6',
   settings: 'M10 2h4l.7 2.6 2.2 1.3 2.7-.7 2 3.5-2 2V13l2 2.2-2 3.5-2.7-.7-2.2 1.3L14 22h-4l-.7-2.7L7 18l-2.6.7-2-3.5 2-2.2v-2.3l-2-2 2-3.5 2.6.7 2.3-1.3ZM15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0',
   move: 'M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3M12 3v18m-3-3 3 3 3-3M9 6l3-3 3 3',
@@ -29,6 +31,12 @@ const paths = {
   more: 'M5 12h.01M12 12h.01M19 12h.01',
   download: 'M12 3v12m-5-5 5 5 5-5M3 16v4h18v-4',
   upload: 'M12 15V3m-5 5 5-5 5 5M3 16v4h18v-4',
+  copy: 'M10 8h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2ZM15 5V4a1 1 0 0 0-1-1H5a2 2 0 0 0-2 2v9a1 1 0 0 0 1 1h1',
+  clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0ZM12 6v6l4 2',
+  sync: 'M3 5v5h5M21 19v-5h-5M4 9a8.5 8.5 0 0 1 15-3M20 15a8.5 8.5 0 0 1-15 3',
+  beer: 'M4 8h12v12a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1ZM16 10h2a3 3 0 0 1 3 3v1a3 3 0 0 1-3 3h-2M8 11v6m4-6v6M5 8a3 3 0 0 1 3-5 3.5 3.5 0 0 1 6 0 2.8 2.8 0 0 1 1 5',
+  cocktail: 'M3 6h18l-9 9ZM12 15v6m-4 0h8M7 10h10m-6 0 6-8',
+  glass: 'M5 6h14l-2 15H7ZM6 11q3-2 6 0t6 0M12 14l3-12h5',
   print: 'M6 8V3h12v5M6 17H2V8h20v9h-4M6 14h12v7H6ZM18 11h.1',
   search: 'M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5',
   filter: 'M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm8 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0',
@@ -149,6 +157,7 @@ const studio = createStudio({
 const guestList = createGuestList();
 let active;
 function navigate() {
+  if (location.hash === '#menu') history.replaceState(history.state, '', '#food');
   const links = [...document.querySelectorAll('nav a')];
   const link = links.find(a => a.hash === location.hash) || links[0];
   active = link.hash.slice(1);
@@ -744,7 +753,7 @@ function createPlanner() {
       ${line(`${extras} extra × $${rate}`, money(extras * rate))}
       ${saturday ? line('Saturday', money(saturday)) : ''}
       ${prime ? line('Prime date / holiday', money(prime)) : ''}
-      ${line('Menu upgrades', money(menuCost))}
+      ${line('Food upgrades', money(menuCost))}
       ${line('Service fee · 7%', money(serviceCents / 100))}
       ${data.card ? line('Card fee · 3%', money(cardCents / 100)) : ''}
       ${line('Outside vendors', money(vendorCents / 100))}
@@ -809,8 +818,8 @@ function createPlanner() {
       </div>`, `
       <div class="plan-card" data-estimate aria-live="polite"></div>
       <div class="plan-card">
-        <h3>Menu upgrades</h3>
-        <p class="plan-note">Your Menu & Bar Rules selections add ${money(upgrades())} per paying guest. Ask the venue to confirm optional add-ons and market prices.</p>
+        <h3>Food upgrades</h3>
+        <p class="plan-note">Your selections on the Food tab add ${money(upgrades())} per paying guest. Ask the venue to confirm optional add-ons and market prices.</p>
       </div>`);
 
     function vendors() {
@@ -911,8 +920,8 @@ function createPlanner() {
 
   let category = 0;
   function reception() {
-    const panel = document.getElementById('menu');
-    layout(panel, 'March 2026 reception menu', 'Menu & bar rules', `
+    const panel = document.getElementById('food');
+    layout(panel, 'March 2026 reception menu', 'Food', `
       ${guestMeals()}
       <div class="plan-card plan-form">
         <h3>Dinner service</h3>
@@ -928,13 +937,6 @@ function createPlanner() {
         ${numberField('Extra appetizers, sides or salads · $4 per guest each', 'extraSides', data.extraSides, 0, menu.length)}
       </div>`, `
       <div class="plan-card" aria-live="polite" data-menu-summary></div>
-      <div class="plan-card">
-        <h3>Bar rules</h3>
-        ${line('Bring your own alcohol', '$0 corkage')}
-        <p>Drinks are served on the rocks. No shots.</p>
-        <h4>Bring to rehearsal</h4>
-        <p>Signature-drink supplies, garnishes and nonalcoholic mixers.</p>
-      </div>
       <div class="plan-card">
         <h3>Allergy guidance</h3>
         <p>All dishes share a kitchen and may come into contact with allergens. Tell Sunset Gardens about allergies and confirm dietary accommodations before ordering.</p>
@@ -1005,7 +1007,10 @@ function createPlanner() {
     render(tab) {
       if (tab === 'checklist') checklist();
       if (tab === 'budget') budget();
-      if (tab === 'menu') reception();
+      if (tab === 'food') reception();
+      if (tab === 'beverage') renderBeverage({
+        state, save, toast, icon, escapeHTML, venue: venue().name, month: month(0),
+      });
     },
   };
 }

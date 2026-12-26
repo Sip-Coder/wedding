@@ -1,5 +1,5 @@
-import { venues, buildVenue } from './venues/registry.js?v=5';
-import { preset, rooms, constrain, freeSpot } from './arrangements.js?v=5';
+import { venues, buildVenue } from './venues/registry.js?v=6';
+import { preset, rooms, constrain, freeSpot } from './arrangements.js?v=6';
 
 const $ = selector => document.querySelector(selector);
 export const groups = [
