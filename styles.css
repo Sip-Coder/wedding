@@ -34,7 +34,7 @@
 }
 * { box-sizing: border-box }
 body, h1, h2, h3, p, fieldset { margin: 0 }
-[hidden], #paper { display: none !important }
+[hidden], #paper, #guest-paper { display: none !important }
 button, input, select, textarea { font: inherit; color: inherit; background: white }
 button, a, select, input[type=range], input[type=checkbox], input[type=radio], summary { cursor: pointer }
 button, a {
@@ -205,6 +205,97 @@ h1 em { font-weight: 500; color: var(--purple); font-size: .96em; margin-inline:
 .active-check svg { stroke-width: 3 }
 [aria-pressed=true] .active-check { display: flex }
 
+/* Table arrangements */
+.arrangements { display: flex; align-items: center; gap: 24px; margin-bottom: 20px }
+.arrangement-title { flex-shrink: 0 }
+.arrangement-title h2 { font-size: 24px; margin-bottom: 2px }
+#layouts {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 15px;
+  background: white;
+  box-shadow: var(--shadow);
+}
+#layouts button {
+  min-height: 48px;
+  line-height: 1.18;
+  padding: 6px;
+  color: #56436f;
+  font-size: clamp(13px, 1vw, 15px);
+  border-radius: 10px;
+}
+#layouts button svg { color: #9166c1 }
+#layouts button[aria-pressed=false]:hover { background: var(--bg) }
+#layouts [aria-pressed=true] { background: var(--purple); color: white; box-shadow: 0 2px 5px #4c1d9521 }
+#layouts [aria-pressed=true] svg { color: inherit }
+#arrangement-tools { padding: 0 18px 10px; container-type: inline-size }
+#table-tools { display: grid; align-items: end; gap: 10px; grid-template-columns: 1fr 1.3fr .65fr 1fr 1.1fr }
+#table-tools label { min-width: 0; font-size: 12px; color: var(--quiet); font-weight: 600 }
+#arrangement-tools select, #arrangement-tools button {
+  height: 38px;
+  padding: 6px 8px;
+  font-size: 13px;
+  font-weight: 550;
+  white-space: nowrap;
+  gap: 4px;
+}
+#arrangement-tools select { color: var(--ink) }
+#arrangement-tools svg { width: 16px }
+#table-remove { color: var(--plum); border-radius: 9px; border: 1px solid var(--line) }
+#table-remove:hover { background: var(--tint) }
+.preset-tools { display: flex; align-items: center; gap: 12px; color: var(--purple) }
+#layout-hint { font-size: 12px; color: var(--quiet); flex: 1 }
+#edit-tables { background: var(--tint); border-radius: 9px; color: var(--plum) }
+#edit-tables[aria-pressed=true], #edit-tables:hover { color: white; background: var(--purple) }
+#table-tools { margin: 10px 0 5px }
+#arrangement-tools #start-preset { color: var(--purple); width: auto; border: none; margin: 0; padding-inline: 0 }
+@container (max-width: 720px) {
+  #layout-hint { display: none }
+  .preset-tools { justify-content: space-between }
+}
+@container (max-width: 580px) {
+  #table-tools { grid-template-columns: 1fr .12fr 1fr .28fr .7fr; gap: 8px }
+  #table-tools label:first-child { grid-column: span 2 }
+  #table-tools label:nth-child(2) { grid-column: span 2 }
+  #table-add { grid-column: span 2 }
+  #table-remove { grid-column: span 3 }
+  .preset-tools { gap: 4px }
+  #arrangement-tools select, #arrangement-tools button { padding-inline: 5px; font-size: 12px }
+}
+@container (max-width: 342px) {
+  .preset-tools:has(#start-preset:not([hidden])) svg { display: none }
+  #arrangement-tools .preset-tools button { padding-inline: 6px }
+  #edit-tables { min-width: 53px }
+}
+@media (max-width: 1110px) {
+  .arrangements { display: block; margin-bottom: 16px }
+  .arrangement-title { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px }
+}
+@media (max-width: 780px) {
+  .arrangement-title h2 { font-size: 22px }
+  #table-summary { font-size: 12px }
+  #layouts { gap: 1px; padding: 3px }
+  #layouts button {
+    flex-direction: column;
+    justify-content: start;
+    gap: 4px;
+    font-size: clamp(10px, 2.83vw, 13px);
+    padding: 7px 0;
+  }
+  #layouts svg { height: 23px }
+  #layouts span { max-width: 5.7em; min-height: 2.36em; display: grid; align-items: center }
+  #arrangement-tools { padding: 0 12px 10px }
+}
+@media (max-width: 365px) {
+  .arrangement-title h2 { font-size: 19px }
+  #table-summary { font-size: 11px }
+  #arrangement-tools { padding-inline: 8px }
+}
+
 /* Seating workspace */
 .studio { display: grid; gap: 22px; grid-template-columns: minmax(0, 1fr) clamp(320px, 26vw, 400px) }
 .panel, .plan-card {
@@ -263,7 +354,26 @@ body.expanded { overflow: hidden }
 }
 #scene, #badges, #map { position: absolute; inset: 0; width: 100%; height: 100% }
 #scene { cursor: grab; touch-action: none }
-#badges { pointer-events: none }
+#badges, #table-labels { pointer-events: none }
+#table-labels { position: absolute; inset: 0 }
+#table-labels span {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  width: 26px;
+  height: 26px;
+  color: var(--plum);
+  background: white;
+  border: 1.5px solid var(--plum);
+  font-size: 12px;
+  font-weight: 700;
+  border-radius: 50%;
+  box-shadow: 0 1px 4px #241f3373;
+}
+#table-labels .selected { background: var(--purple); color: white; border-color: white; box-shadow: 0 0 0 2px var(--purple) }
+@media (max-width: 635px) {
+  #table-labels span { width: 21px; height: 21px; font-size: 11px }
+}
 #badges span, #tip {
   position: absolute;
   top: 0;
@@ -286,8 +396,19 @@ body.expanded { overflow: hidden }
 #map svg { width: 100%; height: 100%; display: block }
 :is(#map,#paper) svg { font-family: 'DM Sans', sans-serif; fill: var(--plum); user-select: none }
 .boundary, .table, .chair { stroke-width: .035; fill: white; stroke: #c7b8df }
-.boundary { fill: #f8f5fc; stroke-dasharray: .16 .12 }
-.table { fill: #efe9fa }
+.boundary { fill: white; stroke-width: .07 }
+.landmark rect { fill: #f3f0f7; stroke: #dcd4e7; stroke-width: .035 }
+.landmark text { fill: #736585 }
+.dance rect { fill: #faf7ff; stroke: #ddccf8 }
+.dance text { fill: #8461ac; letter-spacing: .04px }
+.dance text:first-of-type { font-family: var(--display); letter-spacing: -.02px }
+.table { fill: #efe9fa; stroke: #b7a0dc }
+.editing g[data-table], .editing g[data-table] > * { cursor: grab; touch-action: none; -webkit-tap-highlight-color: transparent }
+.editing g[data-table] text { pointer-events: none }
+.editing g[data-table].moving > * { cursor: grabbing }
+.editing g[data-table]:is(:hover, :focus-visible) .table { stroke: var(--purple); stroke-width: .08 }
+.editing g[data-table][aria-pressed=true] .table { fill: var(--purple); stroke: var(--plum) }
+.editing g[data-table][aria-pressed=true] text { fill: white }
 .hit { fill: transparent }
 g[data-chair] { cursor: pointer }
 .assigned .chair { fill: var(--seat); stroke: var(--purple) }
@@ -325,7 +446,17 @@ g[data-chair].focus .hit { fill: #f1c25d; stroke: #f1c25d; stroke-width: .2 }
 .zoom button + button { border-top: 1px solid var(--line) }
 .zoom svg, .expand svg { width: 19px }
 /* Keep controls out of the printable plan and clear of its outer seats. */
+#arrangement-tools:has(#table-tools:not([hidden])) ~ #stage:not(.expanded) { aspect-ratio: 1.5 }
+@media (max-width: 635px) {
+  #arrangement-tools:has(#table-tools:not([hidden])) ~ #stage:not(.expanded) { aspect-ratio: 1 / 1.12 }
+}
 #stage:has(#scene[hidden]) { background: var(--bg) }
+#stage:has(#scene[hidden]):not(.expanded) { aspect-ratio: 1.35; max-height: 760px }
+#arrangement-tools:has(#table-tools:not([hidden])) ~ #stage:has(#scene[hidden]):not(.expanded) { aspect-ratio: 1.16 }
+@media (max-width: 635px) {
+  #stage:has(#scene[hidden]):not(.expanded),
+  #arrangement-tools:has(#table-tools:not([hidden])) ~ #stage:has(#scene[hidden]):not(.expanded) { aspect-ratio: 1 / 1.22 }
+}
 #map { top: 56px; height: calc(100% - 56px) }
 #stage:has(#scene[hidden]) :is(.zoom,.expand,.scene-tools) { top: 10px; bottom: auto }
 #stage:has(#scene[hidden]) .zoom { flex-direction: row; width: auto; right: 62px }
@@ -825,14 +956,19 @@ progress::-webkit-progress-value { background: var(--violet) }
   .viewer-foot { padding: 14px 18px }
   #room-details span:last-child, footer span:last-child { margin-left: 0 }
 }
+@media (max-width: 820px) {
+  .directory-head { flex-wrap: wrap }
+  .directory-actions { gap: 8px }
+  .directory-actions button { padding: 10px; font-size: 13px }
+}
 @media (max-width: 635px) {
   :root { --radius: 15px }
   .directory-head { flex-wrap: wrap; gap: 8px; padding-block: 16px 14px }
   .directory-head .kicker { display: none }
   .directory-head h2 { font-size: 31px; margin: 0 }
-  .directory-actions { gap: 6px }
-  .directory-actions button { font-size: 12px; padding: 9px 8px; gap: 4px }
-  .directory-actions svg { width: 15px; height: 15px }
+  .directory-actions { width: 100%; gap: 6px }
+  .directory-actions button { flex: auto; font-size: clamp(11px, 3vw, 13px); padding: 11px 4px; gap: 4px }
+  .directory-actions svg { width: 14px; height: 14px }
   #quick-add { padding: 9px 10px 9px 13px; gap: 8px }
   #quick-add label svg { display: none }
   #quick-add input::placeholder { font-size: 13px }
@@ -920,6 +1056,25 @@ progress::-webkit-progress-value { background: var(--violet) }
 }
 @media print {
   @page { margin: 14mm }
+  @page guest-list { size: landscape; margin: 11mm }
+  body:has(#guests:not([hidden])) > :not(#guest-paper) { display: none !important }
+  body:has(#guests:not([hidden])) #guest-paper {
+    display: block !important;
+    page: guest-list;
+    color: #111;
+    font: 9pt/1.3 Arial, sans-serif;
+    overflow-wrap: anywhere;
+  }
+  #guest-paper h1 { font: bold 20pt Georgia, serif }
+  #guest-paper p { margin: 3pt 0 10pt; font-size: 10pt }
+  #guest-paper table { border-collapse: collapse; width: 100%; table-layout: fixed }
+  #guest-paper th, #guest-paper td { padding: 5pt 4pt; vertical-align: top; text-align: left }
+  #guest-paper th { border-block: 1pt solid; font-size: 8.5pt }
+  #guest-paper th:nth-child(2), #guest-paper th:nth-child(7) { width: 8% }
+  #guest-paper th:nth-child(3) { width: 10% }
+  #guest-paper th:nth-child(5) { width: 17% }
+  #guest-paper td { border-bottom: .5pt solid #aaa; white-space: pre-wrap }
+  #guest-paper tr { break-inside: avoid }
   body.print-meals > :not(main), .print-meals #menu > :not(.plan-grid), .print-meals #menu .plan-side,
   .print-meals #menu .plan-main > :not([data-guest-meals]), [data-print-meals] { display: none !important }
   .print-meals .plan-main { display: block }

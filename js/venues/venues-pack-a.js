@@ -1,6 +1,7 @@
 // Sunset Gardens • distances in metres, +Y up, garden beyond the −Z wall.
 // The halls are scaled from the photographs using a 60-inch round as the reference.
-// guestCount is the reception headcount INCLUDING the two sweetheart seats.
+// guestCount includes the couple. An optional tablePlan overrides the reception
+// rounds only, so rearranging dinner never changes the ceremony rows.
 const PI = Math.PI, TAU = PI * 2;
 const roundRadius = 0.762;
 const ivory = 0xfffcf5, linen = 0xfffdfc, gold = 0xe6be78, brass = 0xb68348;
@@ -46,7 +47,7 @@ function build(T, room, opts) {
   const zone = (id, label, x, y, z) => zones.push({ id, label, pos: [x, y, z] });
   const kit = workshop(T, group);
   const hall = { ...room, big, w, d, zone, seats };
-  const tables = receptionPlan(hall);
+  const tables = receptionPlan(hall, opts?.tablePlan);
   floors(kit, hall);
   windowWall(kit, hall);
   sideWalls(kit, hall);
@@ -77,22 +78,27 @@ function overview({ w, d, big }, opts) {
   return { pos: [0, distance * Math.sin(angle), z + distance * Math.cos(angle)], target: [0, 0, z] };
 }
 
-function receptionPlan({ id, big, seats, d }) {
+function receptionPlan({ id, big, seats, d }, plan) {
   const tables = [{
     id: id + '-sweetheart', label: 'Sweetheart Table', shape: 'rect',
     width: 2.24, depth: 0.86, x: 0, z: -d + 1.98, rotation: 0, chairs: [],
   }];
   const guests = seats - 2, count = Math.ceil(guests / 8);
+  function add(x, z, number = tables.length, places) {
+    tables.push({
+      id: id + '-t' + number, label: 'Table ' + number, shape: 'round',
+      radius: roundRadius, number, x, z, chairs: [],
+      // Without an explicit plan, distribute spare places evenly as before.
+      seats: places ?? Math.floor(guests / count) + Number(number <= guests % count),
+    });
+  }
+  if (Array.isArray(plan)) {
+    for (const table of plan) add(table.x, table.z, table.number, table.seats);
+    return tables;
+  }
   const wing = Math.floor(count / 2);
   // Number mirrored pairs together. Stagger the outer rank when it has one
   // fewer round. The odd round closes the entrance end, clear of the square.
-  function add(x, z) {
-    const number = tables.length;
-    tables.push({
-      id: id + '-t' + number, label: 'Table ' + number, shape: 'round',
-      radius: roundRadius, x, z, chairs: [],
-    });
-  }
   const spacing = big ? Math.min(4.45, 12.6 / (Math.ceil(wing / 2) - 1)) : 3.35;
   for (let rank = 0; rank < 2; rank++) {
     const rows = rank ? Math.floor(wing / 2) : Math.ceil(wing / 2);
@@ -158,8 +164,8 @@ function workshop(T, root) {
     parent.add(mesh);
     return mesh;
   }
-  function shadows(transforms) {
-    instances('Contact shadows', quad, shadow, transforms);
+  function shadows(transforms, parent) {
+    instances('Contact shadows', quad, shadow, transforms, parent);
   }
 
   // Use the renderer's camera-dependent LOD pass to open the near walls and
@@ -741,14 +747,14 @@ function chairFactory({ T, root, batch }, folding) {
   const material = new T.MeshPhongMaterial({
     name: 'seat', vertexColors: true, color: 0xffffff, side: T.DoubleSide, shininess: 32,
   });
-  return (table, x, z, angle) => {
+  return (table, x, z, angle, parent = root) => {
     const seatNumber = table.chairs.length + 1, id = table.id + '-c' + seatNumber;
     const mesh = new T.Mesh(geometry, material.clone());
     mesh.name = 'seat';
     mesh.userData = { chairId: id, tableId: table.id, isSeat: true };
     mesh.position.set(x, 0, z);
     mesh.rotation.y = angle;
-    root.add(mesh);
+    parent.add(mesh);
     table.chairs.push({ id, seatNumber, x, z, mesh });
   };
 }
@@ -777,18 +783,18 @@ function flowers(b, x, y, z, scale) {
   }
 }
 
-function placeSetting(b, glassware, x, z, angle) {
-  b.disc(0xd1c4bc, x, 0.779, z, 0.163);
-  b.disc(gold, x, 0.783, z, 0.157);
-  b.disc(linen, x, 0.789, z, 0.14);
-  b.disc(0xf5eced, x, 0.791, z, 0.104);
-  b.box(0x9561b0, x, 0.805, z, 0.1, 0.024, 0.208, angle);
-  b.box(gold, x, 0.826, z, 0.111, 0.013, 0.029, angle);
+function placeSetting(b, glassware, x, z, angle, scale = 1) {
+  b.disc(0xd1c4bc, x, 0.779, z, 0.163 * scale);
+  b.disc(gold, x, 0.783, z, 0.157 * scale);
+  b.disc(linen, x, 0.789, z, 0.14 * scale);
+  b.disc(0xf5eced, x, 0.791, z, 0.104 * scale);
+  b.box(0x9561b0, x, 0.805, z, 0.1 * scale, 0.024, 0.208 * scale, angle);
+  b.box(gold, x, 0.826, z, 0.111 * scale, 0.013, 0.029, angle);
   for (const side of sides) {
-    const [dx, dz] = polar(angle + side * PI / 2, 0.173);
-    b.box(0xb69360, x + dx, 0.787, z + dz, 0.014, 0.01, 0.19, angle);
+    const [dx, dz] = polar(angle + side * PI / 2, 0.173 * scale);
+    b.box(0xb69360, x + dx, 0.787, z + dz, 0.014, 0.01, 0.19 * scale, angle);
   }
-  const [dx, dz] = polar(angle + 2.53, 0.219);
+  const [dx, dz] = polar(angle + 2.53, 0.219 * scale);
   b.disc(0xd3d7d6, x + dx, 0.781, z + dz, 0.034);
   b.cylinder(glass, x + dx, 0.828, z + dz, 0.005, 0.095, 5);
   b.cylinder(0xffd997, x + dx, 0.893, z + dz, 0.028, 0.037, 8);
@@ -805,8 +811,39 @@ function votive(b, glassware, x, y, z, height) {
   b.glow(x, y + height, z);
 }
 
-function furnish(kit, { seats, zone }, tables) {
-  const { batch, shadows, crystal, instances, paint } = kit;
+const chairAngle = (index, count) => PI + (index + 0.5) * TAU / count;
+
+// Batch one local model per place count and centrepiece style. Copies share
+// buffers and materials, with only the selectable chairs needing their own tint.
+function roundModel({ T, batch, crystal, shadows }, count, tall) {
+  const model = new T.Group(), b = batch(), glasses = batch();
+  const contacts = [[0, 0.007, 0, 0, 3.43, 1, 3.43]];
+  roundLinen(b, 0, 0, roundRadius);
+  const h = tall ? 0.5 : 0.13;
+  b.cylinder(brass, 0, 0.795, 0, 0.117, 0.031);
+  b.cylinder(gold, 0, 0.81 + h / 2, 0, tall ? 0.029 : 0.088, h);
+  flowers(b, 0, 0.86 + h, 0, tall ? 1.02 : 0.75);
+  for (let i = 0; i < 3; i++) {
+    const [x, z] = polar(i * TAU / 3, 0.245);
+    votive(b, glasses, x, 0.777, z, 0.156 + i * 0.062);
+  }
+  // Use compact settings on crowded rounds to keep adjacent cutlery apart.
+  const scale = Math.min(1, 8.4 / count);
+  for (let i = 0; i < count; i++) {
+    const angle = chairAngle(i, count);
+    const [x, z] = polar(angle, 0.564);
+    placeSetting(b, glasses, x, z, angle, scale);
+    const [cx, cz] = polar(angle, 1.012);
+    contacts.push([cx, 0.009, cz, 0, 0.97, 1, 0.94]);
+  }
+  shadows(contacts, model);
+  b.finish('60″ round • ' + count + ' settings', model, undefined, 0.37);
+  glasses.finish('Stemware and hurricanes', model, crystal);
+  return model;
+}
+
+function furnish(kit, { zone }, tables) {
+  const { root, batch, shadows, crystal } = kit;
   const addChair = chairFactory(kit, false);
   const b = batch(), glassware = batch(), contacts = [];
   const [sweet, ...rounds] = tables;
@@ -822,49 +859,39 @@ function furnish(kit, { seats, zone }, tables) {
   for (let i = -2; i <= 2; i++) flowers(b, i * 0.27, 0.907 - Math.abs(i) * 0.032, z + 0.29, 1.11 - Math.abs(i) * 0.19);
   zone('sweetheart', 'Sweetheart Table', 0, 1.31, z);
   contacts.push([0, 0.009, z, 0, 4.5, 1, 2.43]);
-
-  const groups = new Map();
-  const guests = seats - 2;
-  rounds.forEach((table, i) => {
-    // Evenly distribute spare places (e.g. 100 guests get seven or eight
-    // settings per round), with an identical angular offset for mesh and map.
-    const count = Math.floor(guests / rounds.length) + Number(i < guests % rounds.length);
-    const { x, z } = table;
-    if (!groups.has(count)) groups.set(count, []);
-    groups.get(count).push([x, 0, z]);
-    for (let seat = 0; seat < count; seat++) {
-      const a = PI + (seat + 0.5) * TAU / count;
-      const [dx, dz] = polar(a, 1.012);
-      addChair(table, x + dx, z + dz, a);
-    }
-    contacts.push([x, 0.007, z, 0, 3.43, 1, 3.43]);
-    const tall = Math.floor(i / 2) % 2 === 0;
-    const h = tall ? 0.5 : 0.13;
-    b.cylinder(brass, x, 0.795, z, 0.117, 0.031);
-    b.cylinder(gold, x, 0.81 + h / 2, z, tall ? 0.029 : 0.088, h);
-    flowers(b, x, 0.86 + h, z, tall ? 1.02 : 0.75);
-    for (let c = 0; c < 3; c++) {
-      const [dx, dz] = polar(c * TAU / 3, 0.245);
-      votive(b, glassware, x + dx, 0.777, z + dz, 0.156 + c * 0.062);
-    }
-  });
-  for (const [count, transforms] of groups) {
-    const setting = batch(), glasses = batch();
-    roundLinen(setting, 0, 0, roundRadius);
-    for (let i = 0; i < count; i++) {
-      const angle = PI + (i + 0.5) * TAU / count;
-      const [x, z] = polar(angle, 0.564);
-      placeSetting(setting, glasses, x, z, angle);
-    }
-    instances('60″ rounds • ' + count + ' settings', setting.geometry(), paint, transforms);
-    instances('Stemware', glasses.geometry(true), crystal, transforms);
-  }
-  for (const table of tables) {
-    for (const chair of table.chairs) contacts.push([chair.x, 0.009, chair.z, 0, 0.97, 1, 0.94]);
-  }
+  for (const chair of sweet.chairs) contacts.push([chair.x, 0.009, chair.z, 0, 0.97, 1, 0.94]);
   shadows(contacts);
   b.finish('Sweetheart table • lavender and floating candles', undefined, undefined, 0.37);
   glassware.finish('Glass hurricanes', undefined, crystal);
+
+  const models = new Map();
+  for (const table of rounds) {
+    const count = table.seats;
+    const tall = Math.floor((table.number - 1) / 2) % 2 === 0;
+    const key = count + '-' + tall;
+    if (!models.has(key)) models.set(key, roundModel(kit, count, tall));
+    const group = models.get(key).clone();
+    group.name = table.label;
+    group.traverse(part => { part.raycast = ignore; });
+    root.add(group);
+    for (let seat = 0; seat < count; seat++) {
+      const a = chairAngle(seat, count);
+      const [dx, dz] = polar(a, 1.012);
+      addChair(table, dx, dz, a, group);
+    }
+    // Leave mesh coordinates local and publish room coordinates to both views.
+    table.moveTo = (x, z) => {
+      table.x = x;
+      table.z = z;
+      group.position.set(x, 0, z);
+      group.updateMatrixWorld(true);
+      for (const chair of table.chairs) {
+        chair.x = x + chair.mesh.position.x;
+        chair.z = z + chair.mesh.position.z;
+      }
+    };
+    table.moveTo(table.x, table.z);
+  }
 }
 
 function landmarks({ batch, shadows }, { big, zone }) {
