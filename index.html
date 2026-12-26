@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf8fd">
+  <title>Alan Soran &amp; Hailey Schrimpf · Sunset Gardens Wedding Planner</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none' stroke='%236D28D9' stroke-width='3'%3E%3Ccircle cx='14' cy='24' r='12'/%3E%3Ccircle cx='26' cy='24' r='12'/%3E%3Cpath d='M20 1v6M11 4l3 4M29 4l-3 4'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+  <link rel="stylesheet" href="./styles.css">
+  <script type="importmap">
+    {"imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
+    }}
+  </script>
+  <script type="module" src="./js/app.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap">
+      <a class="brand" href="#seating" aria-label="Wedding planner">
+        <svg viewBox="0 0 50 46" width="44" height="42" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" aria-hidden="true">
+          <circle cx="17" cy="27" r="14.5"/><circle cx="33" cy="27" r="14.5"/>
+          <path d="M25 1q1 6 6.5 7Q26 9 25 15q-1-6-6.5-7Q24 7 25 1" fill="currentColor" stroke="none"/>
+          <path d="M14 3l2 3m20-3-2 3"/>
+        </svg><span id="monogram">A &amp; H</span>
+      </a>
+      <nav aria-label="Wedding planner">
+        <a href="#seating" data-icon="cube" aria-current="page"><span>3D Venues &amp; </span>Seating</a>
+        <a href="#checklist" data-icon="list">Checklist<span> &amp; Timeline</span></a>
+        <a href="#budget" data-icon="wallet"><span>Packages &amp; </span>Budget</a>
+        <a href="#menu" data-icon="utensils">Menu<span> &amp; Bar Rules</span></a>
+      </nav>
+      <div class="utilities">
+        <span id="save-status" data-icon="cloud" title="Saved to this browser">Saved</span>
+        <button class="circle" data-icon="settings" data-settings aria-label="Wedding settings" title="Wedding settings"></button>
+      </div>
+    </div>
+  </header>
+
+  <div class="hero">
+    <svg id="flowers" aria-hidden="true" viewBox="0 0 640 154" preserveAspectRatio="xMaxYMid slice"></svg>
+    <div class="wrap">
+      <div class="couple">
+        <h1><span id="groom"></span> <em>&amp;</em> <span id="bride"></span></h1>
+        <button class="circle" data-icon="pencil" data-settings aria-label="Edit wedding details" title="Edit wedding details"></button>
+      </div>
+      <div class="details">
+        <button data-settings data-icon="calendar" id="date"></button>
+        <button id="location" data-icon="pin"><span>Sunset Gardens<span>, Las Vegas</span></span></button>
+        <button data-settings data-icon="users" id="guest-count"></button>
+      </div>
+    </div>
+  </div>
+
+  <main class="wrap">
+    <section id="seating" aria-label="3D Venues &amp; Seating">
+      <div id="venues" role="group" aria-label="Explore venues"></div>
+      <div class="studio">
+        <div class="viewer panel">
+          <div class="viewer-head">
+            <div class="viewer-title">
+              <h2 id="room"></h2>
+              <button id="choose" aria-pressed="false"></button>
+            </div>
+            <div class="view-modes" role="group" aria-label="Seating view">
+              <button id="mode3d" data-icon="cube" aria-pressed="true">3D View</button>
+              <button id="mode2d" data-icon="plan" aria-pressed="false">2D Plan</button>
+            </div>
+          </div>
+          <div id="stage">
+            <canvas id="scene" aria-label="Interactive venue. Drag to orbit, pinch or scroll to zoom. Select any chair to name it. Use the 2D plan for keyboard access."></canvas>
+            <div id="map" hidden></div>
+            <div id="badges"></div>
+            <div id="tip" role="tooltip" hidden></div>
+            <div class="scene-tools">
+              <label class="float-control" data-icon="camera" id="cameras">
+                <span>Overview</span><span data-icon="down"></span>
+                <select aria-label="Camera angle">
+                  <option value="overview">Overview</option>
+                  <option value="sweetheart">Sweetheart / Altar</option>
+                  <option value="ceremony" hidden>Ceremony</option>
+                  <option value="dance">Dance Floor</option>
+                  <option value="top">Top-Down</option>
+                </select>
+              </label>
+              <button class="float-control" id="names" aria-pressed="true" title="Show or hide guest names">Names<span class="switch"></span></button>
+            </div>
+            <div class="zoom float-control">
+              <button id="zoom-in" data-icon="plus" aria-label="Zoom in" title="Zoom in"></button>
+              <button id="zoom-out" data-icon="minus" aria-label="Zoom out" title="Zoom out"></button>
+              <button id="reset" data-icon="reset" aria-label="Reset view" title="Reset view"></button>
+            </div>
+            <button class="expand float-control" data-icon="expand" aria-label="Expand view" title="Expand view"></button>
+            <span id="loading" role="status">Preparing your room…</span>
+          </div>
+          <div class="viewer-foot">
+            <span data-icon="pointer" id="help">Select a chair to assign a guest</span>
+            <button id="rows" hidden>Show ceremony</button>
+            <span class="legend"><i></i> Open <i></i> Seated</span>
+          </div>
+        </div>
+        <aside class="panel guests" aria-label="Guest list">
+          <div class="guest-head">
+            <h2>Guest list</h2>
+            <button id="add-guest" class="primary" data-icon="plus">Add guest</button>
+            <button id="more" class="plain" data-icon="more" aria-label="Import, export or print" title="Import, export or print" popovertarget="files"></button>
+            <div id="files" popover>
+              <button data-action="json" data-icon="download">Export JSON</button>
+              <button data-action="csv" data-icon="download">Export CSV</button>
+              <button data-action="import" data-icon="upload">Import JSON</button>
+              <button data-action="print" data-icon="print">Print Seating Chart</button>
+              <small>Applies to this room only</small>
+            </div>
+            <input type="file" id="file" accept=".json,application/json" hidden>
+          </div>
+          <div class="counts" aria-live="polite">
+            <span><b id="seated">0</b> Seated</span>
+            <span><b id="open">–</b> Open</span>
+            <span><b id="unassigned">0</b> Unassigned</span>
+          </div>
+          <div class="search">
+            <label data-icon="search"><input aria-label="Search guests" id="search" type="search" placeholder="Search guests…" autocomplete="off"></label>
+            <button id="filter" data-icon="filter" aria-label="Filter by group" title="Filter by group" popovertarget="groups"></button>
+            <div id="groups" popover></div>
+          </div>
+          <div class="guest-tabs" role="group" aria-label="Guest list filters">
+            <button data-list="all" aria-pressed="true">All guests</button>
+            <button data-list="pool" aria-pressed="false">Unassigned</button>
+          </div>
+          <div id="roster"></div>
+        </aside>
+      </div>
+      <div id="room-details"></div>
+    </section>
+    <section id="checklist" hidden></section>
+    <section id="budget" hidden></section>
+    <section id="menu" hidden></section>
+  </main>
+  <footer class="wrap">
+    <button data-icon="pin" id="contact">Sunset Gardens</button>
+    <span>3931 E Sunset Rd, Las Vegas, NV 89120</span>
+    <a href="tel:+17024569986">(702) 456-9986</a>
+    <span>Plans are stored in this browser.</span>
+  </footer>
+
+  <dialog id="settings" aria-labelledby="edit-title">
+    <form>
+      <button data-close type="button" class="circle" aria-label="Close" data-icon="x"></button>
+      <h2 id="edit-title">Wedding details</h2>
+      <label>Groom<input name="groom" required maxlength="60" pattern=".*\S.*"></label>
+      <label>Bride<input name="bride" maxlength="60" required pattern=".*\S.*"></label>
+      <label>Wedding month<input name="date" type="month" min="2026-01" max="2100-12" required></label>
+      <label class="range-label">Expected guests <input name="count" type="number" min="1" max="280" required></label>
+      <input name="guests" type="range" min="1" max="280" aria-label="Expected guests slider">
+      <small>Target range · 80–100 guests</small>
+      <button class="primary">Save details</button>
+    </form>
+  </dialog>
+  <dialog id="venue-info" aria-labelledby="info-title">
+    <button data-close type="button" class="circle" aria-label="Close" data-icon="x"></button>
+    <h2 id="info-title">Sunset Gardens</h2>
+    <p>Four landscaped acres with twinkle lights in Las Vegas. The Side Yard is a separate venue one mile away.</p>
+    <address>3931 E Sunset Rd<br>Las Vegas, NV 89120</address>
+    <a href="tel:+17024569986">(702) 456-9986</a>
+    <a href="mailto:info@sunsetgardens.com">info@sunsetgardens.com</a>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form>
+      <button data-close type="button" class="circle" aria-label="Close" data-icon="x"></button>
+      <p class="kicker"></p>
+      <h2 id="editor-title"></h2>
+      <label id="pool-label"><span>Assign a guest</span><select id="pool-choices"></select></label>
+      <label>Guest name<input name="guest" required maxlength="100" pattern=".*\S.*" autocomplete="off" placeholder="First and last name" autofocus></label>
+      <fieldset><legend>Group / Side <span id="owner"></span></legend><div id="sides"></div></fieldset>
+      <label>Meal / Dietary note<input name="meal" list="meals" maxlength="160" autocomplete="off" placeholder="Choose or enter a meal">
+        <datalist id="meals"><option>Beef</option><option>Chicken</option><option>Seafood</option><option>Vegan/GF</option><option>Kids ≤4 Free</option></datalist>
+      </label>
+      <label>Notes<textarea name="notes" rows="2" maxlength="1500" placeholder="Allergies, accessibility, or other details"></textarea></label>
+      <label>Reception seat<select name="seat"></select></label>
+      <label id="ceremony-label" hidden>Ceremony seat<select name="ceremony"></select></label>
+      <div class="editor-actions">
+        <button id="remove" class="plain" type="button">Remove guest</button>
+        <button class="primary">Done</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p></p>
+      <div class="editor-actions"><button value="cancel">Cancel</button><button class="primary" value="yes"></button></div>
+    </form>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+  <div id="paper"></div>
+  <noscript>Enable JavaScript to use your wedding planner.</noscript>
+</body>
+</html>
