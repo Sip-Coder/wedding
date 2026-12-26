@@ -1,4 +1,4 @@
-import { rooms, preset } from '../arrangements.js?v=5';
+import { rooms, preset } from '../arrangements.js?v=6';
 
 // A layout can be used without WebGL. Keep identifiers stable so assignments
 // survive the transition from a preview to either detailed room pack.
@@ -30,8 +30,8 @@ export const venues = [
   },
 ];
 
-const packA = './venues-pack-a.js?v=5';
-const packB = './venues-pack-b.js?v=5';
+const packA = './venues-pack-a.js?v=6';
+const packB = './venues-pack-b.js?v=6';
 const packs = {
   garden: [packA, 'buildGardenRoom'],
   terrace: [packA, 'buildTerraceRoom'],
