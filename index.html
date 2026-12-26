@@ -7,14 +7,14 @@
   <title>Alan Soran &amp; Hailey Schrimpf · Sunset Gardens Wedding Planner</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none' stroke='%236D28D9' stroke-width='3'%3E%3Ccircle cx='14' cy='24' r='12'/%3E%3Ccircle cx='26' cy='24' r='12'/%3E%3Cpath d='M20 1v6M11 4l3 4M29 4l-3 4'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="./styles.css">
+  <link rel="stylesheet" href="./styles.css?v=4">
   <script type="importmap">
     {"imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
     }}
   </script>
-  <script type="module" src="./js/app.js"></script>
+  <script type="module" src="./js/app.js?v=4"></script>
 </head>
 <body>
   <header class="topbar">
@@ -28,6 +28,7 @@
       </a>
       <nav aria-label="Wedding planner">
         <a href="#seating" data-icon="cube" aria-current="page"><span>3D Venues &amp; </span>Seating</a>
+        <a href="#guests" data-icon="users">Guests</a>
         <a href="#checklist" data-icon="list">Checklist<span> &amp; Timeline</span></a>
         <a href="#budget" data-icon="wallet"><span>Packages &amp; </span>Budget</a>
         <a href="#menu" data-icon="utensils">Menu<span> &amp; Bar Rules</span></a>
@@ -69,6 +70,7 @@
               <button id="mode2d" data-icon="plan" aria-pressed="false">2D Plan</button>
             </div>
           </div>
+          <div id="seat-prompt" hidden><span></span><button type="button">Cancel</button></div>
           <div id="stage">
             <canvas id="scene" aria-label="Interactive venue. Drag to orbit, pinch or scroll to zoom. Select any chair to name it. Use the 2D plan for keyboard access."></canvas>
             <div id="map" hidden></div>
@@ -111,7 +113,7 @@
               <button data-action="csv" data-icon="download">Export CSV</button>
               <button data-action="import" data-icon="upload">Import JSON</button>
               <button data-action="print" data-icon="print">Print Seating Chart</button>
-              <small>Applies to this room only</small>
+              <small>JSON includes guest details<br>and this room’s seating.</small>
             </div>
             <input type="file" id="file" accept=".json,application/json" hidden>
           </div>
@@ -133,6 +135,46 @@
         </aside>
       </div>
       <div id="room-details"></div>
+    </section>
+    <section id="guests" aria-labelledby="guest-title" hidden>
+      <header class="plan-head directory-head">
+        <div>
+          <p class="kicker">Invitations &amp; RSVPs</p>
+          <h2 id="guest-title">Guest list</h2>
+        </div>
+        <div class="directory-actions">
+          <button id="bulk-open" data-icon="users">Bulk add names</button>
+          <button id="guest-export" data-icon="download">Export CSV</button>
+        </div>
+      </header>
+      <form id="quick-add" class="panel">
+        <label data-icon="userPlus">
+          <input name="fullname" aria-label="Full name" placeholder="Enter a guest’s name" required maxlength="100" autocomplete="off" enterkeyhint="done">
+        </label>
+        <select name="group" aria-label="Group (optional)"></select>
+        <button type="submit" class="primary" data-icon="plus" aria-label="Quick add">Quick add</button>
+      </form>
+      <div class="panel directory">
+        <div id="rsvp-tabs" role="group" aria-label="Filter by RSVP"></div>
+        <div class="directory-tools">
+          <label data-icon="search"><input type="search" id="guest-query" placeholder="Search guests…" aria-label="Search guest list"></label>
+          <select id="guest-group" aria-label="Filter by group"></select>
+          <select id="guest-seat" aria-label="Filter by seating">
+            <option value="">Any seating</option><option>Seated</option><option>Unseated</option>
+          </select>
+          <button id="guest-filters" data-icon="filter" aria-controls="guest-flags" aria-expanded="false">Filters</button>
+          <button id="guest-clear" hidden>Clear filters</button>
+        </div>
+        <div id="guest-flags" hidden>
+          <label title="Missing an email, phone number or mailing address"><input type="checkbox" value="contact">Missing contact info</label>
+          <label><input type="checkbox" value="diet">Has allergies</label>
+          <label><input type="checkbox" value="thanks">Thank-you needed</label>
+        </div>
+        <div class="directory-summary">
+          <span id="guest-result" role="status"></span><span id="guest-room" data-icon="pin"></span>
+        </div>
+        <div id="guest-results"></div>
+      </div>
     </section>
     <section id="checklist" hidden></section>
     <section id="budget" hidden></section>
@@ -166,22 +208,56 @@
     <a href="tel:+17024569986">(702) 456-9986</a>
     <a href="mailto:info@sunsetgardens.com">info@sunsetgardens.com</a>
   </dialog>
-  <dialog id="editor" aria-labelledby="editor-title">
+  <dialog id="bulk" aria-labelledby="bulk-title">
     <form>
       <button data-close type="button" class="circle" aria-label="Close" data-icon="x"></button>
-      <p class="kicker"></p>
-      <h2 id="editor-title"></h2>
-      <label id="pool-label"><span>Assign a guest</span><select id="pool-choices"></select></label>
-      <label>Guest name<input name="guest" required maxlength="100" pattern=".*\S.*" autocomplete="off" placeholder="First and last name" autofocus></label>
-      <fieldset><legend>Group / Side <span id="owner"></span></legend><div id="sides"></div></fieldset>
-      <label>Meal / Dietary note<input name="meal" list="meals" maxlength="160" autocomplete="off" placeholder="Choose or enter a meal">
-        <datalist id="meals"><option>Beef</option><option>Chicken</option><option>Seafood</option><option>Vegan/GF</option><option>Kids ≤4 Free</option></datalist>
+      <h2 id="bulk-title">Bulk add names</h2>
+      <label>Guest names · one per line
+        <textarea name="names" rows="8" required autofocus placeholder="Paste or type one name per line"></textarea>
       </label>
-      <label>Notes<textarea name="notes" rows="2" maxlength="1500" placeholder="Allergies, accessibility, or other details"></textarea></label>
-      <label>Reception seat<select name="seat"></select></label>
-      <label id="ceremony-label" hidden>Ceremony seat<select name="ceremony"></select></label>
+      <label>Group (optional)<select name="group"></select></label>
+      <div class="editor-actions"><small role="status"></small><button class="primary" data-icon="plus">Add guests</button></div>
+    </form>
+  </dialog>
+  <dialog id="editor" aria-labelledby="editor-title">
+    <form>
+      <header>
+        <button data-close type="button" class="circle" aria-label="Close" data-icon="x"></button>
+        <p class="kicker"></p>
+        <h2 id="editor-title"></h2>
+      </header>
+      <div class="guest-fields">
+        <label id="pool-label"><span>Assign a guest</span><select id="pool-choices"></select></label>
+        <div class="field-pair">
+          <label>Full name<input name="guest" required maxlength="100" pattern=".*\S.*" autocomplete="off" placeholder="First and last name" autofocus></label>
+          <label>RSVP status<select name="rsvp"><option>Pending</option><option>Invited</option><option>Attending</option><option>Declined</option></select></label>
+        </div>
+        <fieldset><legend>Group / Side <span id="owner"></span></legend><div id="sides"></div></fieldset>
+        <label class="check-line"><input name="child" type="checkbox">Child 4 &amp; under · Free</label>
+        <div class="field-pair">
+          <label>Table &amp; chair<select name="seat"></select></label>
+          <label id="ceremony-label" hidden>Ceremony seat<select name="ceremony"></select></label>
+        </div>
+        <fieldset>
+          <legend>Meal &amp; dietary needs</legend>
+          <label>Entrée · Sunset Gardens 2026<select name="meal"></select></label>
+          <div id="allergies" role="group" aria-label="Allergies and dietary needs"></div>
+          <label>Allergies &amp; dietary notes<input name="allergyNote" maxlength="500" placeholder="Other allergies or accommodations"></label>
+        </fieldset>
+        <fieldset>
+          <legend>Contact &amp; correspondence</legend>
+          <div class="field-pair">
+            <label>Email<input name="email" type="email" autocomplete="off" maxlength="254"></label>
+            <label>Phone<input name="phone" type="tel" autocomplete="off" maxlength="60"></label>
+          </div>
+          <label>Mailing address<textarea name="address" autocomplete="off" rows="3" maxlength="600" placeholder="Street, city, state and ZIP"></textarea></label>
+          <label class="check-line"><input type="checkbox" name="thanked">Thank-you sent</label>
+        </fieldset>
+        <label>Notes<textarea name="notes" rows="3" maxlength="8500" placeholder="Accessibility, plus-one details, gifts…"></textarea></label>
+      </div>
       <div class="editor-actions">
         <button id="remove" class="plain" type="button">Remove guest</button>
+        <small id="guest-save" role="status"></small>
         <button class="primary">Done</button>
       </div>
     </form>
