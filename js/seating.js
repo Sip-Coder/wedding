@@ -1,27 +1,182 @@
-import { venues, buildVenue } from './venues/registry.js';
+import { venues, buildVenue } from './venues/registry.js?v=4';
 
 const $ = selector => document.querySelector(selector);
-const groups = [
+export const groups = [
   ["Groom's Parents' Friends", '#8b5cf6'],
   ["Bride's Parents' Friends", '#db77ac'],
   ["Groom's Family", '#418bbf'],
   ["Bride's Family", '#2a9985'],
   ['Wedding Party', '#bf8a35'],
-  ["Couple's Friends", '#6764bd'],
+  ['Friends', '#6764bd'],
   ['Plus-One', '#b16c57'],
+  ['No group', '#9690a2'],
 ];
 const chairsOf = tables => tables.flatMap(table =>
   table.chairs.map(chair => ({ ...chair, label: table.label + ' · Seat ' + chair.seatNumber })));
 const seatLabel = (chair, guest) => (guest?.name || 'Open') + ' · ' + chair.label;
-const dot = index => `<i class="dot" style="--tag:${groups[index][1]}"></i>`;
+export const dot = index => `<i class="dot" style="--tag:${groups[index][1]}"></i>`;
 
-export function createStudio({ state, save, toast, icon, escapeHTML }) {
+export const ungrouped = groups.length - 1;
+const dietOptions = ['Nut-Free', 'Gluten-Free', 'Dairy-Free', 'Vegetarian', 'Vegan', 'Shellfish'];
+export const dietary = guest => [...guest.allergies, guest.allergyNote.trim()].filter(Boolean).join(', ');
+
+export function downloadFile(name, data) {
+  // Escape separators, embedded newlines and spreadsheet formula prefixes.
+  const csv = value => {
+    const s = String(value ?? '').replaceAll('"', '""');
+    return '"' + (/^\s*[=+@-]/.test(s) ? "'" : '') + s + '"';
+  };
+  const json = name.endsWith('.json');
+  const text = json ? JSON.stringify(data, null, 2) :
+    '\ufeff' + data.map(row => row.map(csv).join(',')).join('\r\n');
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(new Blob([text], { type: json ? 'application/json' : 'text/csv;charset=utf-8' }));
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function newGuest(name, side = ungrouped) {
+  return {
+    id: crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join('-'),
+    name, side, rsvp: 'Pending', child: false,
+    email: '', phone: '', address: '', thanked: false, meal: '', allergies: [],
+    allergyNote: '', notes: '', placements: {},
+  };
+}
+
+function validProfile(g, legacy) {
+  if (typeof g?.name !== 'string' || !g.name.trim() || g.name.length > 100 ||
+      !Number.isInteger(g.side) || !groups[g.side] || typeof g.meal !== 'string' || g.meal.length > 160 ||
+      typeof g.notes !== 'string' || g.notes.length > 8500 ||
+      (g.person !== undefined && !['groom', 'bride'].includes(g.person))) return false;
+  return legacy || (typeof g.id === 'string' && g.id && g.id.length <= 100 &&
+    ['Pending', 'Invited', 'Attending', 'Declined'].includes(g.rsvp) &&
+    Array.isArray(g.allergies) && g.allergies.every(a => dietOptions.includes(a)) &&
+    ['email', 'phone', 'address', 'allergyNote'].every(k => typeof g[k] === 'string' && g[k].length <= 1500) &&
+    typeof g.child === 'boolean' && typeof g.thanked === 'boolean');
+}
+
+// Check before the initial render can write defaults over an unreadable plan.
+export function validDirectory(saved) {
+  const record = obj => obj && typeof obj === 'object' && !Array.isArray(obj);
+  if (!record(saved?.planner)) return false;
+  if (!saved.people) {
+    return record(saved.rooms) && Object.values(saved.rooms).every(room =>
+      record(room?.seats) && Array.isArray(room.pool) &&
+      [...Object.values(room.seats), ...room.pool].every(g => validProfile(g, true)));
+  }
+  return Array.isArray(saved.people) && new Set(saved.people.map(g => g?.id)).size === saved.people.length &&
+    saved.people.every(g =>
+    validProfile(g, false) && record(g.placements) &&
+    Object.values(g.placements).every(p => record(p) && typeof p.seat === 'string' &&
+      (p.ceremony === undefined || typeof p.ceremony === 'string')));
+}
+
+function legacyGuest({ name, side, meal, notes, person }) {
+  return {
+    ...newGuest(name, side), meal, notes, person, rsvp: person ? 'Attending' : 'Pending',
+    child: meal === 'Kids ≤4 Free', allergyNote: meal === 'Vegan/GF' ? meal : '',
+  };
+}
+
+// The old format has no IDs. Match identical records across different rooms,
+// never two guests from the same chart. Names alone don't establish identity.
+function sameProfile(a, b) {
+  return ['name', 'side', 'meal', 'notes', 'person'].every(key => a[key] === b[key]);
+}
+
+function migrateRooms(state) {
+  const people = [];
+  const rooms = Object.entries(state.rooms || {});
+  for (const [venue, { seats, pool }] of rooms) {
+    const used = new Set();
+    for (const [seat, old] of [...Object.entries(seats), ...pool.map(g => ['', g])]) {
+      // Early editors retained the couple flag when replacing a sweetheart guest.
+      const record = old.person && old.name !== state[old.person] ? { ...old, person: undefined } : old;
+      let guest = people.find(g => !used.has(g) && sameProfile(g, record));
+      if (!guest && record.person) {
+        guest = people.find(g => !used.has(g) && g.person === record.person);
+        if (guest) {
+          const alternate = record.meal && guest.meal && record.meal !== guest.meal ? record.meal : '';
+          guest.meal ||= record.meal;
+          guest.child ||= record.meal === 'Kids ≤4 Free';
+          if (record.meal === 'Vegan/GF') guest.allergyNote = record.meal;
+          guest.notes = [...new Set([guest.notes, record.notes, alternate].filter(Boolean))].join('\n');
+        }
+      }
+      if (!guest) {
+        guest = legacyGuest(record);
+        people.push(guest);
+      }
+      used.add(guest);
+      guest.placements[venue] = { seat, ceremony: record.ceremony || '' };
+    }
+  }
+  if (!rooms.length) {
+    for (const person of ['groom', 'bride']) {
+      people.push({ ...newGuest(state[person], 4), person, rsvp: 'Attending' });
+    }
+  }
+  // Default sweetheart seats only in rooms that have never been edited.
+  for (const { id } of venues) {
+    if (state.rooms?.[id]) continue;
+    for (const [i, person] of ['groom', 'bride'].entries()) {
+      const guest = people.find(g => g.person === person && g.name === state[person]);
+      if (guest) guest.placements[id] = { seat: id + '-sweetheart-c' + (i + 1) };
+    }
+  }
+  return people;
+}
+
+// One profile per person. Reception and ceremony assignments belong to a venue.
+export function createDirectory(state) {
+  state.people ??= migrateRooms(state);
+  delete state.rooms;
+  const seat = (guest, venue = state.venue) => guest.placements[venue]?.seat || '';
+  const ceremony = guest => guest?.placements[state.venue]?.ceremony || '';
+  const labels = new Map();
+  function label(guest, venue = state.venue) {
+    const id = seat(guest, venue);
+    if (!id) return '';
+    if (labels.has(id)) return labels.get(id);
+    const parts = id.match(/-(sweetheart|t(\d+))-c(\d+)$/);
+    if (!parts) return id;
+    const table = parts[2] ? (venue === 'cellar' && +parts[2] <= 2 ? 'Farm Table ' : 'Table ') + parts[2] : 'Sweetheart Table';
+    return table + ' · Seat ' + parts[3];
+  }
+  function add(name, side) {
+    const guest = newGuest(name, side);
+    state.people.push(guest);
+    return guest;
+  }
+  function place(guest, chair, row) {
+    guest.placements[state.venue] = { seat: chair, ceremony: row };
+  }
+  function current(chairs) {
+    const seats = {}, pool = [];
+    for (const guest of state.people) {
+      const id = seat(guest);
+      if (chairs.has(id)) seats[id] = guest;
+      else pool.push(guest);
+    }
+    return { seats, pool };
+  }
+  return { seat, ceremony, label, labels, add, place, current };
+}
+
+export function createStudio({ state, directory, save, toast, icon, escapeHTML, entrees, onChange }) {
   const editor = $('#editor');
   const form = editor.querySelector('form');
   const fields = form.elements;
   const list = $('#roster');
   let room, chairs, ceremony, seating, view, rendering, pending, search = '', side = -1, poolOnly = false;
-  let highlighted = null;
+  let highlighted = null, waitingForSeat = null, loadingRoom;
+  const chairIds = new Set();
+  const guestFields = ['meal', 'notes', 'email', 'phone', 'address', 'allergyNote', 'rsvp'];
+  const dietChips = $('#allergies');
+  dietChips.innerHTML = dietOptions.map(name =>
+    `<label><input type="checkbox" value="${name}"><span>${name}</span></label>`).join('');
   const roomInfo = () => venues.find(v => v.id === state.venue);
 
   $('#venues').innerHTML = venues.map(({ id, fit, name, capacityLabel, subtitle }) => {
@@ -70,18 +225,19 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
     updateFilter();
   }
   groupPills();
-  const allGuests = () => [...Object.values(seating.seats), ...seating.pool];
-  const ceremonySeat = guest => ceremony.find(c => c.id === guest?.ceremony);
+  const ceremonySeat = guest => ceremony.find(c => c.id === directory.ceremony(guest));
   function assignments() {
     const assigned = { ...seating.seats };
-    for (const g of allGuests()) {
-      if (ceremonySeat(g)) assigned[g.ceremony] = g;
+    for (const g of state.people) {
+      const row = directory.ceremony(g);
+      if (row) assigned[row] = g;
     }
     return assigned;
   }
 
   function refresh() {
-    if (!seating) return;
+    if (!room) return;
+    seating = directory.current(chairIds);
     const count = Object.keys(seating.seats).length;
     $('#seated').textContent = count;
     $('#open').textContent = chairs.length - count;
@@ -112,7 +268,10 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
         <span><strong>${name}</strong>
         <small>${chair ? escapeHTML(chair.label) : 'Unassigned'}</small>
         ${ceremonySeat(guest) ? '<small>' + escapeHTML(ceremonySeat(guest).label) + '</small>' : ''}
-        <small>${dot(guest.side)}${groups[guest.side][0]}</small></span></button>
+        <small>${dot(guest.side)}${groups[guest.side][0]}</small>
+        ${guest.meal ? `<small class="meal-tag">${escapeHTML(guest.meal)}</small>` : ''}
+        ${dietary(guest) ? `<small class="allergy-tag">${escapeHTML(dietary(guest))}</small>` : ''}
+        </span></button>
         <button class="plain" aria-label="${chair ? 'Locate' : 'Assign'} ${name}" title="${chair ? 'Locate guest' : 'Assign seat'}">
           ${icon(chair ? 'target' : 'plan')}</button>`;
       row.firstElementChild.onclick = () => edit(chair, guest);
@@ -181,75 +340,102 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
     dialog.showModal();
   }
 
-  // A guest lives either in a chair's entry or in the pool, never both.
-  function detach(guest) {
-    for (const [id, g] of Object.entries(seating.seats)) {
-      if (guest === g) delete seating.seats[id];
-    }
-    const index = seating.pool.indexOf(guest);
-    if (index >= 0) seating.pool.splice(index, 1);
+  function promptSeat(guest) {
+    waitingForSeat = guest;
+    $('#seat-prompt').hidden = !guest;
+    $('#seat-prompt span').textContent = guest ? 'Select an open reception chair for ' + guest.name : '';
+  }
+  $('#seat-prompt button').onclick = () => promptSeat(null);
+
+  function pickChair(chair) {
+    if (!waitingForSeat) return edit(chair);
+    if (!chairIds.has(chair.id)) return toast('Select a reception chair.');
+    if (seating.seats[chair.id]) return toast('That chair is occupied. Choose an open chair.');
+    directory.place(waitingForSeat, chair.id, directory.ceremony(waitingForSeat));
+    const name = waitingForSeat.name;
+    promptSeat(null);
+    save();
+    locate(chair);
+    toast(name + ' · ' + chair.label);
   }
 
   function edit(chair, guest) {
-    if (!seating) return;
+    if (!room) return;
+    promptSeat(null);
     const assigned = assignments();
     const row = ceremony.includes(chair) ? chair : null;
     guest ??= chair && assigned[chair.id];
     if (row) chair = guest && chairs.find(c => assigned[c.id] === guest);
     const picker = $('#pool-choices');
-    const choices = row ? allGuests().filter(g => !ceremonySeat(g)) : seating.pool;
-    $('#pool-label').hidden = !(!guest && (chair || row) && choices.length);
+    const choices = row ? state.people.filter(g => !ceremonySeat(g)) : seating.pool;
+    $('#pool-label').hidden = !!guest || !(chair || row) || !choices.length;
     $('#pool-label span').textContent = row ? 'Assign from guest list' : 'Assign from unassigned guests';
     picker.replaceChildren(new Option('New guest', ''));
-    choices.forEach((g, i) => picker.add(new Option(g.name, String(i))));
+    choices.forEach((g, i) => {
+      const duplicate = choices.some(other => other !== g && other.name === g.name);
+      const hint = g.email || g.phone || groups[g.side][0];
+      picker.add(new Option(duplicate ? g.name + ' · ' + hint : g.name, String(i)));
+    });
     function showSide() {
       const index = Number(fields.side.value);
       $('#owner').textContent = index < 4 ? '· ' + (index % 2 ? state.bride : state.groom) : '';
     }
-    $('#ceremony-label').hidden = !ceremony.length;
+    function seatChoices(select, options, current) {
+      select.replaceChildren(new Option('Unassigned', ''));
+      for (const seat of options) {
+        if (!assigned[seat.id] || assigned[seat.id] === guest) select.add(new Option(seat.label, seat.id));
+      }
+      // Keep stored assignments intact if only the offline layout is available.
+      if (current && !options.some(c => c.id === current)) select.add(new Option(current + ' (unavailable)', current));
+      select.value = current || '';
+    }
     function fill() {
-      fields.ceremony.replaceChildren(new Option('Unassigned', ''));
-      for (const seat of ceremony) {
-        if (!assigned[seat.id] || assigned[seat.id] === guest) fields.ceremony.add(new Option(seat.label, seat.id));
-      }
-      fields.seat.replaceChildren(new Option('Unassigned', ''));
-      for (const seat of chairs) {
-        if (!assigned[seat.id] || seat === chair) fields.seat.add(new Option(seat.label, seat.id));
-      }
+      const ceremonyId = row?.id || directory.ceremony(guest);
+      $('#ceremony-label').hidden = !ceremony.length && !ceremonyId;
+      seatChoices(fields.ceremony, ceremony, ceremonyId);
+      seatChoices(fields.seat, chairs, chair?.id || (guest && directory.seat(guest)));
       $('#editor .kicker').textContent = roomInfo().name;
       $('#editor-title').textContent = row?.label || chair?.label || (guest ? 'Edit guest' : 'Add guest');
       fields.guest.value = guest?.name || '';
-      fields.meal.value = guest?.meal || '';
-      fields.notes.value = guest?.notes || '';
-      fields.side.value = String(guest?.side ?? Math.max(0, side));
+      fields.meal.replaceChildren(new Option('Not selected', ''));
+      const picks = state.planner.picks;
+      for (const selected of [true, false]) {
+        const optgroup = document.createElement('optgroup');
+        optgroup.label = selected ? 'On our menu' : 'Reception entrées';
+        for (const meal of entrees) if (picks.includes(meal) === selected) optgroup.append(new Option(meal, meal));
+        if (optgroup.children.length) fields.meal.append(optgroup);
+      }
+      if (guest?.meal && !entrees.includes(guest.meal)) fields.meal.add(new Option(guest.meal, guest.meal));
+      for (const key of guestFields) fields[key].value = guest?.[key] ?? (key === 'rsvp' ? 'Pending' : '');
+      for (const key of ['child', 'thanked']) fields[key].checked = !!guest?.[key];
+      for (const input of dietChips.querySelectorAll('input')) input.checked = !!guest?.allergies.includes(input.value);
+      fields.side.value = String(guest?.side ?? (side < 0 ? ungrouped : side));
       showSide();
-      fields.seat.value = chair?.id || '';
-      fields.ceremony.value = row?.id || guest?.ceremony || '';
       $('#remove').hidden = !guest;
+      $('#guest-save').textContent = '';
     }
     fill();
     function commit() {
       const name = fields.guest.value.trim();
-      if (!name) return;
-      if (guest) detach(guest);
-      guest ??= {};
-      Object.assign(guest, {
-        name, side: Number(fields.side.value), meal: fields.meal.value, notes: fields.notes.value,
-      });
-      const wasHighlighted = chair && highlighted === chair.id;
-      chair = chairs.find(c => c.id === fields.seat.value);
-      if (wasHighlighted) highlighted = chair?.id;
-      if (ceremony.length) {
-        if (guest.ceremony && guest.ceremony === highlighted) highlighted = fields.ceremony.value;
-        guest.ceremony = fields.ceremony.value || undefined;
+      if (!name) {
+        $('#guest-save').textContent = 'Name required';
+        return;
       }
-      if (chair) seating.seats[chair.id] = guest;
-      else seating.pool.push(guest);
+      guest ??= directory.add(name);
+      guest.name = name;
+      guest.side = Number(fields.side.value);
+      for (const key of guestFields) guest[key] = fields[key].value;
+      for (const key of ['child', 'thanked']) guest[key] = fields[key].checked;
+      guest.allergies = Array.from(dietChips.querySelectorAll(':checked'), el => el.value);
+      const oldRow = directory.ceremony(guest);
+      if (chair && highlighted === chair.id) highlighted = fields.seat.value;
+      if (oldRow && oldRow === highlighted) highlighted = fields.ceremony.value;
+      directory.place(guest, fields.seat.value, fields.ceremony.value);
+      chair = chairs.find(c => c.id === fields.seat.value);
       $('#editor-title').textContent = (row && ceremonySeat(guest)?.label) || chair?.label || 'Edit guest';
       $('#pool-label').hidden = true;
       $('#remove').hidden = false;
-      save();
-      refresh();
+      $('#guest-save').textContent = save() ? 'Saved' : 'Unable to save';
     }
     form.oninput = e => {
       if (e.target.name === 'side') showSide();
@@ -267,16 +453,20 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
       commit();
       editor.close();
     };
-    $('#remove').onclick = () => confirmAction('Remove guest?', guest.name + ' will be removed from this room.',
+    $('#remove').onclick = () => confirmAction('Remove guest?', guest.name + ' will be removed from the guest list and all venue seating plans.',
       'Remove', () => {
-        detach(guest);
-        if (chair?.id === highlighted || guest.ceremony === highlighted) highlighted = null;
+        state.people = state.people.filter(g => g !== guest);
+        highlighted = null;
         save();
-        refresh();
         editor.close();
       });
+    editor.onclose = () => {
+      refresh();
+      onChange();
+    };
     editor.showModal();
-    fields.guest.focus();
+    editor.scrollTop = 0;
+    fields.guest.focus({ preventScroll: true });
   }
   $('#add-guest').onclick = () => edit();
 
@@ -287,7 +477,7 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
       <h2>${roomInfo().name} · ${$('#date').textContent}</h2>`;
     const entry = g => g ? `<strong>${escapeHTML(g.name)}</strong> · ${groups[g.side][0]}
       ${escapeHTML(ceremonySeat(g)?.label ?? '')}
-      ${escapeHTML([g.meal, g.notes].filter(Boolean).join(' · '))}` : 'Open';
+      ${escapeHTML([g.meal, dietary(g), g.notes].filter(Boolean).join(' · '))}` : 'Open';
     paper.innerHTML = heading + view.planForPrint() + room.tables.map(t =>
       `<article><h3>${escapeHTML(t.label)}</h3><ol>${t.chairs.map(c =>
         `<li value="${c.seatNumber}">${entry(seating.seats[c.id])}</li>`).join('')}</ol></article>`).join('') +
@@ -296,25 +486,22 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
   window.addEventListener('beforeprint', preparePrint);
 
   function download(type) {
-    const data = { version: 1, venue: state.venue, ...seating };
-    function csvFields(g) {
-      return g ? [g.name, groups[g.side][0], g.meal, g.notes, ceremonySeat(g)?.label ?? ''] : ['', '', '', '', ''];
+    const filename = state.venue + '-seating.' + type;
+    if (type === 'json') {
+      const guests = state.people.map(({ placements, ...profile }) => ({
+        ...profile, ...placements[state.venue],
+      }));
+      downloadFile(filename, { version: 2, venue: state.venue, guests });
+      return;
     }
-    // Neutralize spreadsheet formula prefixes even in quoted cells.
-    const csv = value => {
-      const s = String(value).replaceAll('"', '""');
-      return '"' + (/^\s*[=+@-]/.test(s) ? "'" : '') + s + '"';
-    };
-    const text = type === 'json' ? JSON.stringify(data, null, 2) : '\ufeff' + [
-      ['Room', 'Chair ID', 'Seat', 'Guest', 'Group', 'Meal', 'Notes', 'Ceremony seat'],
+    function csvFields(g) {
+      return g ? [g.name, groups[g.side][0], g.meal, dietary(g), g.notes, ceremonySeat(g)?.label] : Array(6).fill('');
+    }
+    downloadFile(filename, [
+      ['Room', 'Chair ID', 'Seat', 'Guest', 'Group', 'Meal', 'Allergies', 'Notes', 'Ceremony seat'],
       ...chairs.map(c => [room.name, c.id, c.label, ...csvFields(seating.seats[c.id])]),
       ...seating.pool.map(g => [room.name, '', 'Unassigned', ...csvFields(g)]),
-    ].map(row => row.map(csv).join(',')).join('\r\n');
-    const link = document.createElement('a');
-    link.href = URL.createObjectURL(new Blob([text], { type: type === 'csv' ? 'text/csv' : 'application/json' }));
-    link.download = state.venue + '-seating.' + type;
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    ]);
   }
   $('#files').onclick = e => {
     const action = e.target.closest('button')?.dataset.action;
@@ -332,18 +519,15 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
       if (file.size > 5000000) throw Error();
       const data = JSON.parse(await file.text());
       if (data.venue !== state.venue) return toast('Switch to the matching room before importing its chart.');
-      if (data.version !== 1 || !Array.isArray(data.pool) || !data.seats ||
-          typeof data.seats !== 'object' || Array.isArray(data.seats)) throw Error();
-      const incoming = { seats: {}, pool: data.pool.map(cleanGuest) };
-      for (const [id, guest] of Object.entries(data.seats)) {
-        if (chairs.some(c => c.id === id)) incoming.seats[id] = cleanGuest(guest);
-        else incoming.pool.push(cleanGuest(guest));
-      }
-      const rows = [...incoming.pool, ...Object.values(incoming.seats)].map(g => g.ceremony).filter(Boolean);
-      if (rows.length !== new Set(rows).size) throw Error();
-      confirmAction('Import seating?', 'Replace the guest list and all seat assignments in ' +
-        room.name + ' with this file?', 'Import', () => {
-        state.rooms[state.venue] = seating = incoming;
+      const incoming = readChart(data);
+      confirmAction('Import seating?', 'Replace seating in ' + room.name +
+        ' and add new guests? Existing guest details and other rooms will stay unchanged.', 'Import', () => {
+        for (const guest of state.people) delete guest.placements[state.venue];
+        for (const { guest, seat, row } of incoming) {
+          if (!state.people.includes(guest)) state.people.push(guest);
+          directory.place(guest, seat, row);
+        }
+        promptSeat(null);
         save();
         clearFilters();
         toast('Seating imported');
@@ -352,12 +536,45 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
       toast('Choose a valid seating JSON file exported from this planner.');
     }
   };
-  function cleanGuest({ name, side, meal, notes, person, ceremony }) {
-    if (typeof name !== 'string' || !name.trim() || name.length > 100 ||
-        !Number.isInteger(side) || !groups[side] || typeof meal !== 'string' || meal.length > 160 ||
-        typeof notes !== 'string' || notes.length > 1500) throw Error();
-    if (ceremony && (typeof ceremony !== 'string' || ceremony.length > 160)) throw Error();
-    return { name, side, meal, notes, ceremony, person: ['groom', 'bride'].includes(person) ? person : undefined };
+
+  // Validate the complete chart before changing any existing placements.
+  function readChart(data) {
+    const legacy = data.version === 1;
+    let records;
+    if (legacy && Array.isArray(data.pool) && data.seats && typeof data.seats === 'object' && !Array.isArray(data.seats)) {
+      records = [...Object.entries(data.seats).map(([seat, g]) => ({ ...g, seat })), ...data.pool];
+    } else if (data.version === 2 && Array.isArray(data.guests)) records = data.guests;
+    else throw Error();
+
+    const used = new Set(), taken = new Set();
+    return records.map(g => {
+      if (!validProfile(g, legacy)) throw Error();
+      const seat = g.seat ?? '', row = g.ceremony ?? '';
+      for (const id of [seat, row]) {
+        if (id === '') continue;
+        if (typeof id !== 'string' || !id.startsWith(data.venue + '-') || id.length > 160 || taken.has(id)) throw Error();
+        taken.add(id);
+      }
+      if (seat && !/-(t\d+|sweetheart)-c\d+$/.test(seat)) throw Error();
+      if (row && !/-(row|chapel-r)\d+-c\d+$/.test(row)) throw Error();
+      let guest;
+      if (legacy) {
+        const matches = state.people.filter(p => !used.has(p.id) && p.name === g.name);
+        guest = matches.find(p => sameProfile(p, g)) || (matches.length === 1 ? matches[0] : legacyGuest(g));
+      } else {
+        const profile = newGuest(g.name, g.side);
+        for (const key of guestFields) profile[key] = g[key];
+        // Each browser seeds the couple with its own IDs.
+        const existing = state.people.find(p => p.id === g.id) ??
+          (g.person && state.people.find(p => p.person === g.person && p.name === g.name));
+        guest = existing ?? {
+          ...profile, id: g.id, child: g.child, thanked: g.thanked, allergies: g.allergies, person: g.person,
+        };
+      }
+      if (used.has(guest.id)) throw Error();
+      used.add(guest.id);
+      return { guest, seat, row };
+    });
   }
   for (const popup of [$('#files'), $('#groups')]) {
     popup.ontoggle = () => {
@@ -391,7 +608,7 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
     $('.studio').inert = true;
     describe();
     save();
-    rendering ??= createView(edit);
+    rendering ??= createView(pickChair);
     view = await rendering;
     if (pending !== request) return;
     // Request a landscape preset. The renderer adapts it to the live canvas,
@@ -404,22 +621,10 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
     room = next;
     chairs = chairsOf(room.tables);
     ceremony = chairsOf(room.ceremonyRows ?? []);
-    if (!state.rooms[id]) {
-      const seats = {};
-      const sweet = room.tables.find(t => /sweetheart/i.test(t.id + t.label));
-      sweet?.chairs.slice(0, 2).forEach((c, i) => {
-        const person = i ? 'bride' : 'groom';
-        seats[c.id] = { name: state[person], side: 4, meal: '', notes: '', person };
-      });
-      state.rooms[id] = { seats, pool: [] };
-    }
-    seating = state.rooms[id];
-    // Keep everybody if a later room pack changes the chair inventory.
-    for (const [seat, guest] of Object.entries(seating.seats)) {
-      if (!chairs.some(c => c.id === seat)) {
-        seating.pool.push(guest);
-        delete seating.seats[seat];
-      }
+    chairIds.clear();
+    for (const chair of chairs) {
+      chairIds.add(chair.id);
+      directory.labels.set(chair.id, chair.label);
     }
     view.setRoom(room, chairs, ceremony);
     describe();
@@ -428,27 +633,55 @@ export function createStudio({ state, save, toast, icon, escapeHTML }) {
     $('.studio').inert = false;
     save();
   }
+  function prepare() {
+    if (!room && !pending) loadingRoom = load(state.venue);
+    return loadingRoom;
+  }
   $('#venues').onclick = e => {
     const button = e.target.closest('[data-venue]');
     if (!button) return;
-    if (button.dataset.venue !== state.venue) load(button.dataset.venue);
+    if (button.dataset.venue !== state.venue) {
+      promptSeat(null);
+      loadingRoom = load(button.dataset.venue);
+    }
     button.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   };
   return {
+    prepare,
     show() {
-      if (!room && !pending) load(state.venue);
-      else if (room) view.resize();
+      promptSeat(null);
+      prepare();
+      if (room) {
+        view.resize();
+        clearFilters();
+      }
       $('#venues [aria-pressed=true]')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     },
+    async editGuest(guest) {
+      await prepare();
+      if (!room || $('#guests').hidden || editor.open) return;
+      seating = directory.current(chairIds);
+      edit(chairs.find(c => c.id === directory.seat(guest)), guest);
+    },
+    async findGuest(guest) {
+      await prepare();
+      if (!room || $('#seating').hidden) return;
+      if (!$('#mode3d').disabled) $('#mode3d').click();
+      const chair = chairs.find(c => c.id === directory.seat(guest));
+      if (chair) locate(chair);
+      else {
+        $('#reset').click();
+        promptSeat(guest);
+      }
+      $('.viewer').scrollIntoView({ block: 'center' });
+    },
     renameCouple(previous) {
-      for (const { seats, pool } of Object.values(state.rooms)) {
-        for (const g of [...Object.values(seats), ...pool]) {
-          if (g.person && g.name === previous[g.person === 'bride' ? 1 : 0]) g.name = state[g.person];
-        }
+      for (const guest of state.people) {
+        if (guest.person && guest.name === previous[guest.person === 'bride' ? 1 : 0]) guest.name = state[guest.person];
       }
       groupPills();
       save();
-      if ((room || pending) && (state.groom !== previous[0] || state.bride !== previous[1])) load(state.venue);
+      if ((room || pending) && (state.groom !== previous[0] || state.bride !== previous[1])) loadingRoom = load(state.venue);
       else refresh();
     },
   };

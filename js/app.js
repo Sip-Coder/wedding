@@ -1,7 +1,10 @@
-import { venues } from './venues/registry.js';
-import { createStudio } from './seating.js';
+import { venues } from './venues/registry.js?v=4';
+import {
+  createDirectory, createStudio, validDirectory, groups, ungrouped, dot, dietary, downloadFile,
+} from './seating.js?v=4';
 
 const paths = {
+  userPlus: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM19 7v6m-3-3h6',
   cube: 'M3 7 12 2l9 5v10l-9 5-9-5ZM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5',
   list: 'M9 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3M9 2h6v4H9ZM8 14l3 3 5-6',
   wallet: 'M20 8V6a2 2 0 0 0-2-2H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H5a2 2 0 0 1-2-2V6m18 6h-5a2 2 0 0 0 0 4h5',
@@ -54,27 +57,39 @@ function toast(text) {
   toastTimer = setTimeout(() => $('#toast').hidden = true, 3500);
 }
 
-const key = 'evermore.planner.v1';
+const key = 'evermore.planner.v2';
+let storageBlocked = false;
 const state = {
   groom: 'Alan Soran', bride: 'Hailey Schrimpf', date: '2027-10', guests: 90,
   venue: 'terrace', chosen: null, names: true, rooms: {}, planner: {},
 };
 try {
-  Object.assign(state, JSON.parse(localStorage.getItem(key)));
+  // Leave the v1 snapshot untouched for rollback. Only upgrade once.
+  const source = localStorage.getItem(key) ?? localStorage.getItem('evermore.planner.v1');
+  if (source !== null) {
+    const saved = JSON.parse(source);
+    if (!validDirectory(saved)) throw Error();
+    Object.assign(state, saved);
+  }
 } catch {
-  toast('Saved plans unavailable. Check your browser storage.');
+  storageBlocked = true;
 }
 if (!venues.some(v => v.id === state.venue)) state.venue = 'terrace';
+if (!venues.some(v => v.id === state.chosen)) state.chosen = null;
+const directory = createDirectory(state);
 
 function save() {
   try {
+    if (storageBlocked) throw Error();
     localStorage.setItem(key, JSON.stringify(state));
     $('#save-status').innerHTML = icon('cloud') + 'Saved';
     $('#save-status').title = 'Saved to this browser';
+    return true;
   } catch {
     $('#save-status').textContent = 'Unsaved';
     $('#save-status').title = 'Browser storage unavailable';
     toast('Unable to save changes. Check your browser storage.');
+    return false;
   }
 }
 
@@ -117,7 +132,8 @@ settings.onsubmit = e => {
   settings.close();
   showDetails();
   studio.renameCouple(previous);
-  if (active !== 'seating') planner.render(active);
+  if (active === 'guests') guestList.render();
+  else if (active !== 'seating') planner.render(active);
 };
 $('#location').onclick = $('#contact').onclick = () => $('#venue-info').showModal();
 document.querySelectorAll('[data-close]').forEach(button => {
@@ -125,7 +141,11 @@ document.querySelectorAll('[data-close]').forEach(button => {
 });
 
 const planner = createPlanner();
-const studio = createStudio({ state, save, toast, icon, escapeHTML });
+const studio = createStudio({
+  state, directory, save, toast, icon, escapeHTML, entrees: planner.entrees,
+  onChange: () => { if (active === 'guests') guestList.render(); },
+});
+const guestList = createGuestList();
 let active;
 function navigate() {
   const links = [...document.querySelectorAll('nav a')];
@@ -138,6 +158,10 @@ function navigate() {
     $('#' + id).hidden = id !== active;
   });
   if (active === 'seating') studio.show();
+  else if (active === 'guests') {
+    guestList.render();
+    studio.prepare();
+  }
   else planner.render(active);
   link.scrollIntoView({ inline: 'nearest', block: 'nearest' });
   window.scrollTo(0, 0);
@@ -153,6 +177,170 @@ document.querySelectorAll('nav a, .brand').forEach(a => {
 window.addEventListener('popstate', navigate);
 showDetails();
 navigate();
+
+function createGuestList() {
+  const quick = $('#quick-add');
+  const bulk = $('#bulk form');
+  const query = $('#guest-query');
+  const group = $('#guest-group');
+  const seating = $('#guest-seat');
+  const tabs = $('#rsvp-tabs');
+  const results = $('#guest-results');
+  const flags = $('#guest-flags');
+  const statuses = Array.from($('#editor [name=rsvp]').options, option => option.value);
+  let status = '', visible = [];
+
+  for (const select of [quick.elements.group, bulk.elements.group, group]) {
+    select.add(select === group ? new Option('All groups', '') : new Option('Group', ungrouped));
+    groups.forEach(([name], i) => {
+      if (i !== ungrouped || select === group) select.add(new Option(name, i));
+    });
+  }
+  const venue = () => venues.find(v => v.id === state.venue).name;
+  function matches(guest) {
+    const seated = !!directory.seat(guest);
+    if (status && status !== guest.rsvp) return false;
+    if (group.value && Number(group.value) !== guest.side) return false;
+    if (seating.value && (seating.value === 'Seated') !== seated) return false;
+    if (flags.querySelector('[value=contact]').checked &&
+        [guest.email, guest.phone, guest.address].every(s => s.trim())) return false;
+    if (flags.querySelector('[value=diet]').checked && !dietary(guest)) return false;
+    if (flags.querySelector('[value=thanks]').checked && (guest.thanked || guest.person)) return false;
+    const term = query.value.trim().toLowerCase();
+    return !term || [guest.name, guest.email, guest.phone, guest.address, guest.notes, guest.meal,
+      dietary(guest), groups[guest.side][0], directory.label(guest)].join(' ').toLowerCase().includes(term);
+  }
+
+  function render() {
+    const counts = status => state.people.filter(g => g.rsvp === status).length;
+    tabs.innerHTML = ['', ...statuses].map(s =>
+      `<button data-status="${s}" aria-pressed="${s === status}">${s || 'All guests'}
+        <span>${s ? counts(s) : state.people.length}</span></button>`).join('');
+    const extra = flags.querySelectorAll('input:checked').length;
+    const filtered = !!(status || group.value || seating.value || query.value || extra);
+    $('#guest-clear').hidden = !filtered;
+    $('#guest-filters').innerHTML = icon('filter') + 'Filters' + (extra ? ' (' + extra + ')' : '');
+    $('#guest-room').innerHTML = icon('pin', 15) + venue();
+    visible = state.people.filter(matches).reverse();
+    $('#guest-result').textContent = `${visible.length}${filtered ? ' of ' + state.people.length : ''} guests · ${visible.filter(g => directory.seat(g)).length} seated`;
+    $('#guest-export').disabled = !visible.length;
+    $('#guest-export').title = 'Export ' + visible.length + ' displayed guests';
+
+    results.innerHTML = visible.map((guest, i) => {
+      const name = escapeHTML(guest.name);
+      const initials = guest.name.trim().split(/\s+/).slice(0, 2).map(s => Array.from(s)[0]).join('').toUpperCase();
+      const label = directory.label(guest);
+      const info = [guest.meal, dietary(guest)].filter(Boolean).map(escapeHTML).join(' · ');
+      return `<div class="directory-row" data-index="${i}">
+        <button class="directory-person" aria-label="Edit ${name}">
+          <span class="avatar">${escapeHTML(initials)}</span>
+          <span><strong>${name}</strong>
+            <small>${dot(guest.side)}${groups[guest.side][0]}${guest.child ? ' · Child ≤4' : ''}</small>
+          </span>
+        </button>
+        <select class="rsvp" data-rsvp="${escapeHTML(guest.rsvp)}" aria-label="RSVP for ${name}">
+          ${statuses.map(s => `<option ${s === guest.rsvp ? 'selected' : ''}>${s}</option>`).join('')}
+        </select>
+        <span class="directory-dining">${info || 'No meal selected'}</span>
+        <button class="seat-link" title="View / Seat in 3D" aria-label="${label ? 'View' : 'Seat'} ${name} in 3D">
+          ${label ? `<small>${escapeHTML(label)}</small>` : ''}
+          <span>${icon('cube', 16)}${label ? 'View in 3D' : 'Seat in 3D'}</span>
+        </button>
+        <button class="plain edit-guest" title="Edit details" aria-label="Edit details for ${name}">${icon('pencil', 16)}</button>
+      </div>`;
+    }).join('') || `<div class="empty">${icon('users', 30)}
+      <strong>${filtered ? 'No matching guests' : 'Start your guest list'}</strong>
+      ${filtered ? 'Clear a filter or try another name.' : 'Enter a name above or paste a list.'}</div>`;
+  }
+
+  function clearFilters() {
+    status = query.value = group.value = seating.value = '';
+    for (const el of flags.querySelectorAll('input')) el.checked = false;
+    render();
+  }
+  $('#guest-clear').onclick = clearFilters;
+  $('#guest-filters').onclick = e => {
+    flags.hidden = !flags.hidden;
+    e.currentTarget.setAttribute('aria-expanded', !flags.hidden);
+  };
+  query.oninput = group.onchange = seating.onchange = flags.onchange = render;
+  tabs.onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    status = button.dataset.status;
+    render();
+    tabs.querySelector('[aria-pressed=true]').focus({ preventScroll: true });
+  };
+
+  function add(names, form) {
+    const side = Number(form.elements.group.value);
+    for (const name of names) directory.add(name, side);
+    const saved = save();
+    if (matches(state.people.at(-1))) render();
+    else clearFilters();
+    if (saved && form === bulk) toast(names.length + (names.length === 1 ? ' guest added' : ' guests added'));
+  }
+  quick.onsubmit = e => {
+    e.preventDefault();
+    const input = quick.elements.fullname;
+    if (input.value.trim()) add([input.value.trim()], quick);
+    input.value = '';
+    input.focus();
+  };
+  const lines = () => bulk.elements.names.value.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  function validateBulk() {
+    const names = lines();
+    const long = names.some(s => s.length > 100);
+    const duplicates = new Set(names.map(name => name.toLowerCase())).size < names.length;
+    bulk.querySelector('small').textContent = long ? 'Keep each name to 100 characters.' :
+      names.length + (names.length === 1 ? ' name' : ' names') + (duplicates ? ' · Repeats kept separately' : '');
+    bulk.querySelector('.primary').disabled = long || !names.length;
+  }
+  $('#bulk-open').onclick = () => {
+    bulk.reset();
+    bulk.elements.group.value = quick.elements.group.value;
+    validateBulk();
+    $('#bulk').showModal();
+  };
+  bulk.elements.names.oninput = validateBulk;
+  bulk.onsubmit = e => {
+    e.preventDefault();
+    add(lines(), bulk);
+    $('#bulk').close();
+    quick.elements.fullname.focus();
+  };
+
+  results.onchange = e => {
+    const row = e.target.closest('.directory-row');
+    const guest = visible[row.dataset.index];
+    guest.rsvp = e.target.value;
+    save();
+    render();
+    const index = visible.indexOf(guest);
+    results.querySelector(`[data-index="${index}"] .rsvp`)?.focus({ preventScroll: true });
+  };
+  results.onclick = e => {
+    const button = e.target.closest('button');
+    if (!button) return;
+    const guest = visible[button.closest('.directory-row').dataset.index];
+    if (button.matches('.seat-link')) {
+      $('nav a[href="#seating"]').click();
+      studio.findGuest(guest);
+    } else studio.editGuest(guest);
+  };
+  $('#guest-export').onclick = () => {
+    downloadFile('guest-list-' + state.venue + '.csv', [
+      ['Full name', 'Group', 'RSVP', 'Child 4 & under', 'Meal', 'Allergies and dietary notes', 'Venue',
+        'Table', 'Seat', 'Email', 'Phone', 'Mailing address', 'Thank-you sent', 'Notes'],
+      ...visible.map(g => {
+        const [table, seat] = directory.label(g).split(' · ');
+        return [g.name, groups[g.side][0], g.rsvp, g.child ? 'Yes' : 'No', g.meal, dietary(g), venue(),
+          table, seat, g.email, g.phone, g.address, g.thanked ? 'Yes' : 'No', g.notes];
+      }),
+    ]);
+  };
+  return { render };
+}
 
 // A spray of wisteria. Reuse the same petals, buds and leaf veins at
 // different scales so the header stays sharp even on large displays.
@@ -320,6 +508,8 @@ function createPlanner() {
   };
   const categories = Object.keys(dishes);
   const menu = Object.values(dishes).flat();
+  const entrees = ['Beef & Pork', 'Poultry', 'Seafood', 'Vegetarian & Vegan', 'Pasta']
+    .flatMap(category => dishes[category].map(([name]) => name));
   const styles = [
     ['five', '5-item buffet', 0], ['seven', '7-item buffet', 0],
     ['plated', 'Sit-down dinner (+$15)', 15], ['custom', 'Custom menu (+$10)', 10],
@@ -347,6 +537,7 @@ function createPlanner() {
     return new Date(year, number - 1 + offset, 1).toLocaleString('en-US', { month: 'long', year: 'numeric' });
   };
   const venue = () => venues.find(v => v.id === (state.chosen || state.venue));
+  const attending = () => state.people.filter(g => g.rsvp === 'Attending');
   const paying = () => state.guests - Math.min(data.children, state.guests);
   const selectedDishes = () => menu.filter(([name]) => data.picks.includes(name));
   const upgrades = () => styles.find(([id]) => id === data.service)[2]
@@ -419,6 +610,15 @@ function createPlanner() {
       ${filters('Filter by phase', ['All phases', ...phases], phase)}
       <div class="plan-main" data-phases></div>`, `
       <div class="plan-card" aria-live="polite" data-progress></div>
+      <div class="plan-card" data-readiness>
+        <h3>Guest list readiness</h3>
+        ${line('Guests listed', state.people.length)}
+        ${line('Seated', state.people.filter(g => directory.seat(g, venue().id)).length)}
+        ${line('RSVPs confirmed · attending', attending().length)}
+        ${line('Dietary notes logged', state.people.filter(g => dietary(g)).length)}
+        ${line('Mailing addresses collected', state.people.filter(g => g.address?.trim()).length)}
+        <p class="plan-note">Seating reflects ${venue().name}. Collect mailing addresses for invitations and thank-you cards.</p>
+      </div>
       <form class="plan-card plan-form">
         <h3>Add a task</h3>
         <label>Task<input name="task" placeholder="Send invitations" required maxlength="160"></label>
@@ -540,8 +740,20 @@ function createPlanner() {
 
   function budget() {
     const panel = document.getElementById('budget');
+    const confirmed = attending();
+    const children = confirmed.filter(g => g.child).length;
+    const issue = !confirmed.length ? 'Mark guests as attending before syncing.'
+      : confirmed.length > 280 ? 'This estimate supports up to 280 guests. Check your RSVPs before syncing.' : '';
     data.children = Math.min(data.children, state.guests);
     layout(panel, '2026 all-inclusive packages', 'Wedding budget', `
+      <div class="plan-card plan-form" data-rsvps>
+        <h3>Guest list</h3>
+        ${line('Attending adults', confirmed.length - children)}
+        ${line('Attending children ≤4 · Free', children)}
+        <p class="plan-note">Syncing uses confirmed attendance only and keeps your chosen package.</p>
+        ${issue ? `<p class="plan-warning">${issue}</p>` : ''}
+        <button class="primary" data-sync-guests ${issue ? 'disabled' : ''}>Sync from Guest List</button>
+      </div>
       <div class="plan-card plan-form">
         <h3>Celebration details</h3>
         <label>Guests · <output data-count>${state.guests}</output> · Target 80–100
@@ -586,6 +798,17 @@ function createPlanner() {
         </div>`).join('');
     }
     const refresh = () => { panel.querySelector('[data-estimate]').innerHTML = estimate(); };
+    function setCount(count, free) {
+      data.children = Math.min(count, free);
+      const field = panel.querySelector('[name=children]');
+      field.max = count;
+      field.value = data.children;
+      panel.querySelector('[name=guests]').value = count;
+      panel.querySelector('[data-plan-guests]').textContent = count;
+      panel.querySelector('[data-count]').textContent = count;
+      updateGuests(count);
+      refresh();
+    }
     vendors();
     refresh();
     panel.oninput = ({ target }) => {
@@ -595,14 +818,7 @@ function createPlanner() {
         if (target.name === 'name') vendor.name = target.value;
         else vendor.amount = Math.round(Math.max(0, Math.min(1e6, target.valueAsNumber || 0)) * 100) / 100;
       } else if (target.name === 'guests') {
-        const count = target.valueAsNumber;
-        data.children = Math.min(count, data.children);
-        const children = panel.querySelector('[name=children]');
-        children.max = count;
-        children.value = data.children;
-        panel.querySelector('[data-plan-guests]').textContent = count;
-        panel.querySelector('[data-count]').textContent = count;
-        updateGuests(count);
+        return setCount(target.valueAsNumber, data.children);
       } else if (target.type === 'number') {
         data[target.name] = bounded(target);
       } else {
@@ -617,6 +833,11 @@ function createPlanner() {
       target.value = row ? data.vendors[row.dataset.row].amount : data[target.name];
     };
     panel.onclick = ({ target }) => {
+      if (target.closest('[data-sync-guests]') && !issue) {
+        setCount(confirmed.length, children);
+        toast('Estimate updated from confirmed RSVPs');
+        return;
+      }
       if (target.closest('[data-add-vendor]')) {
         data.vendors.push({ name: '', amount: 0 });
         vendors();
@@ -631,10 +852,44 @@ function createPlanner() {
   }
 
 
+  function guestMeals() {
+    const totals = new Map();
+    for (const guest of state.people) {
+      const meal = guest.meal?.trim() || '';
+      if (!totals.has(meal)) totals.set(meal, { listed: 0, attending: 0 });
+      const count = totals.get(meal);
+      count.listed++;
+      if (guest.rsvp === 'Attending') count.attending++;
+    }
+    const notes = state.people.filter(g => dietary(g)).sort((a, b) =>
+      (b.rsvp === 'Attending') - (a.rsvp === 'Attending') || a.name.localeCompare(b.name));
+    return `<div class="plan-card" data-guest-meals>
+      <h3>Guest Meal &amp; Allergy Summary</h3>
+      <p class="plan-note">${escapeHTML(state.groom)} &amp; ${escapeHTML(state.bride)} · Sunset Gardens · ${venue().name} · ${month(0)}</p>
+      <p>${state.people.length} listed · ${attending().length} attending · ${notes.length} with dietary notes</p>
+      <div class="meal-rollup">
+        ${totals.size ? `<table aria-label="Guest entrée totals">
+          <thead><tr><th scope="col">Entrée</th><th scope="col">Listed</th><th scope="col">Attending</th></tr></thead>
+          <tbody>${[...totals].map(([meal, count]) => `<tr>
+            <td>${escapeHTML(meal || 'No selection')}</td><td>${count.listed}</td><td>${count.attending}</td>
+          </tr>`).join('')}</tbody>
+        </table>` : '<p class="plan-note">Choose entrées in Guests to see meal totals here.</p>'}
+        <h4>Allergies &amp; dietary notes</h4>
+        ${notes.map(g => `<div class="meal-guest">
+          <strong>${escapeHTML(g.name)}</strong> · ${escapeHTML(g.rsvp)}
+          <div>${escapeHTML(directory.label(g, venue().id) || 'Unseated')} · ${escapeHTML(g.meal || 'No entrée selected')}</div>
+          <div>${escapeHTML(dietary(g))}</div>
+        </div>`).join('') || '<p class="plan-note">No dietary notes recorded.</p>'}
+      </div>
+      <button class="primary" data-print-meals>${icon('print')} Print guest summary</button>
+    </div>`;
+  }
+
   let category = 0;
   function reception() {
     const panel = document.getElementById('menu');
     layout(panel, 'March 2026 reception menu', 'Menu & bar rules', `
+      ${guestMeals()}
       <div class="plan-card plan-form">
         <h3>Dinner service</h3>
         <label>Style<select name="service">${choices(styles, data.service)}</select></label>
@@ -690,6 +945,12 @@ function createPlanner() {
     panel.onclick = ({ target }) => {
       const button = target.closest('button');
       if (!button) return;
+      if (button.hasAttribute('data-print-meals')) {
+        document.body.classList.add('print-meals');
+        window.addEventListener('afterprint', () => document.body.classList.remove('print-meals'), { once: true });
+        window.print();
+        return;
+      }
       if (button.hasAttribute('data-filter')) {
         category = Number(button.dataset.filter);
         panel.querySelectorAll('[data-filter]').forEach(b => b.setAttribute('aria-pressed', b === button));
@@ -716,6 +977,7 @@ function createPlanner() {
   }
 
   return {
+    entrees,
     render(tab) {
       if (tab === 'checklist') checklist();
       if (tab === 'budget') budget();
