@@ -1,4 +1,5 @@
-import { venues, buildVenue } from './venues/registry.js?v=4';
+import { venues, buildVenue } from './venues/registry.js?v=5';
+import { preset, rooms, constrain, freeSpot } from './arrangements.js?v=5';
 
 const $ = selector => document.querySelector(selector);
 export const groups = [
@@ -12,7 +13,7 @@ export const groups = [
   ['No group', '#9690a2'],
 ];
 const chairsOf = tables => tables.flatMap(table =>
-  table.chairs.map(chair => ({ ...chair, label: table.label + ' · Seat ' + chair.seatNumber })));
+  table.chairs.map(chair => Object.assign(chair, { label: table.label + ' · Seat ' + chair.seatNumber })));
 const seatLabel = (chair, guest) => (guest?.name || 'Open') + ' · ' + chair.label;
 export const dot = index => `<i class="dot" style="--tag:${groups[index][1]}"></i>`;
 
@@ -61,6 +62,16 @@ function validProfile(g, legacy) {
 export function validDirectory(saved) {
   const record = obj => obj && typeof obj === 'object' && !Array.isArray(obj);
   if (!record(saved?.planner)) return false;
+  if (saved.arrangements !== undefined) {
+    if (!record(saved.arrangements)) return false;
+    for (const [id, config] of Object.entries(saved.arrangements)) {
+      if (!Object.hasOwn(rooms, id) || !record(config?.plans) ||
+          !Object.hasOwn(config.plans, config.selected)) return false;
+      for (const [key, plan] of Object.entries(config.plans)) {
+        if (!layouts.some(([name]) => name === key) || !validPlan(plan)) return false;
+      }
+    }
+  }
   if (!saved.people) {
     return record(saved.rooms) && Object.values(saved.rooms).every(room =>
       record(room?.seats) && Array.isArray(room.pool) &&
@@ -151,7 +162,9 @@ export function createDirectory(state) {
     return guest;
   }
   function place(guest, chair, row) {
-    guest.placements[state.venue] = { seat: chair, ceremony: row };
+    const previous = guest.placements[state.venue];
+    if (previous && previous.seat === chair) previous.ceremony = row;
+    else guest.placements[state.venue] = { seat: chair, ceremony: row };
   }
   function current(chairs) {
     const seats = {}, pool = [];
@@ -163,6 +176,203 @@ export function createDirectory(state) {
     return { seats, pool };
   }
   return { seat, ceremony, label, labels, add, place, current };
+}
+
+const layouts = [
+  ['classic', 'Classic Wings', 'Matching rows on either side of the dance floor'],
+  ['perimeter', 'Perimeter Lounge', 'An open center with tables along the walls'],
+  ['clusters', 'Family Clusters', 'Separate pods for parents’ friends, family and the wedding party'],
+  ['banquet', 'Grand Banquet', 'Staggered rows facing the sweetheart table'],
+  ['custom', 'Custom', 'Copy a preset or build your own seating plan'],
+];
+
+function validPlan(plan) {
+  const count = n => Number.isInteger(n) && n >= 1 && n <= 12;
+  if (!Array.isArray(plan?.tables) || !count(plan.defaultSeats)) return false;
+  const used = new Set();
+  for (const t of plan.tables) {
+    if (!Number.isSafeInteger(t?.number) || t.number <= 0 || used.has(t.number) ||
+        !Number.isFinite(t.x) || !Number.isFinite(t.z) ||
+        !['round', 'rect'].includes(t.shape) || !count(t.seats)) return false;
+    used.add(t.number);
+  }
+  return plan.nextNumber === undefined ||
+    (Number.isSafeInteger(plan.nextNumber) && plan.nextNumber > Math.max(0, ...used));
+}
+
+// Only the plain table data belongs in storage. The venue packs turn it into
+// furniture, and dragging updates that furniture without rebuilding the room.
+function createArrangements({ state, directory, icon, save, toast, confirmAction, reload, onSelect, onMove }) {
+  const tabs = $('#layouts'), edit = $('#edit-tables');
+  const allSeats = $('#all-seats'), tableSelect = $('#selected-table'), tableSeats = $('#table-seats');
+  const start = $('#start-preset'), reset = $('#layout-reset');
+  let config, plan, tables, selected, editing = false;
+  state.arrangements ??= {};
+  const options = Array.from({ length: 12 }, (_, i) => `<option>${i + 1}</option>`).join('');
+  allSeats.innerHTML = '<option value="" disabled>Mixed</option>' + options;
+  tableSeats.innerHTML = options;
+  for (const [key, name] of layouts) if (key !== 'custom') start.add(new Option(name, key));
+
+  function diagram(key) {
+    if (key === 'custom') return icon('pencil', 21);
+    const dots = preset('garden', key).map(t => `<circle cx="${t.x}" cy="${t.z}" r="1.06"/>`).join('');
+    return `<svg viewBox="-11 -10 22 20" width="33" height="30" fill="currentColor" aria-hidden="true">
+      <rect x="-3" y="-3" width="6" height="6" rx=".6" opacity=".24"/>${dots}</svg>`;
+  }
+  tabs.innerHTML = layouts.map(([key, name, hint]) =>
+    `<button data-layout="${key}" title="${hint}">${diagram(key)}<span>${name}</span></button>`).join('');
+
+  function select(number) {
+    selected = tables.find(t => t.number === number) ?? tables[0];
+    tableSelect.value = selected?.number ?? '';
+    tableSeats.value = selected?.seats ?? '';
+    onSelect();
+  }
+
+  function updateTools() {
+    const custom = config.selected === 'custom';
+    $('#table-tools').hidden = !editing;
+    edit.setAttribute('aria-pressed', editing);
+    edit.setAttribute('aria-expanded', editing);
+    edit.innerHTML = editing ? icon('check') + 'Done' : icon('move') + 'Edit tables';
+    $('#layout-hint').textContent = editing ? 'Drag a tabletop or use the arrow keys in 2D' :
+      layouts.find(([key]) => key === config.selected)[2];
+    start.hidden = !custom;
+    reset.innerHTML = icon('reset') + (custom ? 'Reset Custom' : 'Reset layout');
+  }
+  edit.onclick = () => {
+    editing = !editing;
+    updateTools();
+    onSelect();
+  };
+
+  function open(id) {
+    const previous = config;
+    config = state.arrangements[id] ??= { selected: 'classic', plans: {} };
+    const key = config.selected;
+    if (previous !== config) editing = key === 'custom';
+    plan = config.plans[key] ??= { tables: preset(id, key), defaultSeats: 8 };
+    tables = plan.tables;
+    updateTools();
+    tabs.querySelectorAll('button').forEach(button =>
+      button.setAttribute('aria-pressed', button.dataset.layout === config.selected));
+    const count = tables.length;
+    const uniform = count && tables.every(t => t.seats === tables[0].seats);
+    const summary = uniform ? tables[0].seats + ' per table' : tables.reduce((n, t) => n + t.seats, 0) + ' seats';
+    $('#table-summary').textContent = count + (count === 1 ? ' table' : ' tables') + ' · ' + summary;
+    if (uniform) plan.defaultSeats = tables[0].seats;
+    allSeats.value = uniform || !count ? plan.defaultSeats : '';
+    tableSelect.replaceChildren(...tables.map(t =>
+      new Option((t.shape === 'rect' ? 'Farm Table ' : 'Table ') + t.number, t.number)));
+    tableSeats.disabled = tableSelect.disabled = $('#table-remove').disabled = !count;
+    select(config === previous ? selected?.number : null);
+    return tables;
+  }
+
+  // Temporarily park unmatched assignments while comparing layouts.
+  // Explicit removal of a table or chair leaves the guest unassigned.
+  function reconcile(comparing) {
+    const chairs = new Set();
+    for (const table of tables) {
+      for (let i = 1; i <= table.seats; i++) chairs.add(state.venue + '-t' + table.number + '-c' + i);
+    }
+    const taken = new Set(state.people.map(g => directory.seat(g)));
+    let released = 0;
+    for (const guest of state.people) {
+      const place = guest.placements[state.venue];
+      if (!place) continue;
+      if (place.seat.startsWith(state.venue + '-t') && !chairs.has(place.seat)) {
+        if (comparing) place.previousSeat = place.seat;
+        place.seat = '';
+        released++;
+      } else if (!place.seat && chairs.has(place.previousSeat)) {
+        if (!taken.has(place.previousSeat)) {
+          place.seat = place.previousSeat;
+          taken.add(place.seat);
+        }
+        delete place.previousSeat;
+      }
+    }
+    if (released) toast(released + (released === 1 ? ' guest is' : ' guests are') + ' now unassigned');
+  }
+
+  tabs.onclick = event => {
+    const key = event.target.closest('button')?.dataset.layout;
+    if (!key || config.selected === key) return;
+    const startInPlan = key === 'custom' && !editing;
+    if (key === 'custom') {
+      // Copy the visible layout on first use only. Each tab owns its edits.
+      config.plans.custom ??= structuredClone(plan);
+      editing = true;
+    }
+    config.selected = key;
+    reload(true, startInPlan);
+  };
+  tableSelect.onchange = () => select(+tableSelect.value);
+  allSeats.onchange = () => {
+    plan.defaultSeats = +allSeats.value;
+    for (const table of tables) table.seats = plan.defaultSeats;
+    reload();
+  };
+  tableSeats.onchange = () => {
+    selected.seats = +tableSeats.value;
+    reload();
+  };
+  $('#table-add').onclick = () => {
+    const point = freeSpot(state.venue, tables);
+    if (!point) return toast('No open space for a table. Move a table to make room.');
+    plan.nextNumber ??= preset(state.venue, 'classic').length + 1;
+    selected = { ...point, number: plan.nextNumber++, seats: plan.defaultSeats, shape: 'round' };
+    tables.push(selected);
+    reload();
+  };
+  $('#table-remove').onclick = () => {
+    tables.splice(tables.indexOf(selected), 1);
+    reload();
+  };
+  function replace(key, title, action) {
+    confirmAction(title, 'This replaces the tables in this layout only. Guests keep matching seats and stay on the guest list.', action, () => {
+      plan.tables = preset(state.venue, key);
+      plan.defaultSeats = 8;
+      delete plan.nextNumber;
+      selected = null;
+      reload();
+    });
+  }
+  start.onchange = () => {
+    replace(start.value, 'Start from ' + start.selectedOptions[0].text + '?', 'Use preset');
+    start.value = '';
+  };
+  reset.onclick = () => {
+    if (config.selected === 'custom') replace('classic', 'Reset Custom to Classic Wings?', 'Reset Custom');
+    else {
+      const name = layouts.find(([key]) => key === config.selected)[1];
+      replace(config.selected, 'Reset ' + name + '?', 'Reset layout');
+    }
+  };
+
+  return {
+    open, reconcile, select, save,
+    get editing() { return editing; },
+    finish() {
+      if (editing) {
+        editing = false;
+        updateTools();
+        onSelect();
+      }
+    },
+    get custom() { return config.selected === 'custom'; },
+    get selected() { return selected?.number; },
+    move(table, x, z) {
+      const target = tables.find(t => t.number === table.number);
+      if (!target) return;
+      const next = constrain(state.venue, tables, target, x, z);
+      if (next.x === target.x && next.z === target.z) return;
+      Object.assign(target, next);
+      table.moveTo(next.x, next.z);
+      onMove(table);
+    },
+  };
 }
 
 export function createStudio({ state, directory, save, toast, icon, escapeHTML, entrees, onChange }) {
@@ -527,6 +737,7 @@ export function createStudio({ state, directory, save, toast, icon, escapeHTML, 
           if (!state.people.includes(guest)) state.people.push(guest);
           directory.place(guest, seat, row);
         }
+        arrangements.reconcile(true);
         promptSeat(null);
         save();
         clearFilters();
@@ -599,22 +810,31 @@ export function createStudio({ state, directory, save, toast, icon, escapeHTML, 
   };
   $('#names').setAttribute('aria-pressed', state.names);
 
-  async function load(id) {
+  const arrangements = createArrangements({
+    state, directory, icon, save, toast, confirmAction,
+    onSelect: () => { if (room && !pending) view.selectTable(); },
+    onMove: table => view.moveTable(table),
+    reload: (comparing = false, showPlan = false) => { loadingRoom = load(state.venue, comparing, showPlan); },
+  });
+
+  async function load(id, comparing = true, showPlan) {
     const request = Symbol(id);
     pending = request;
     state.venue = id;
+    const tablePlan = arrangements.open(id);
+    arrangements.reconcile(comparing);
     room = seating = chairs = null;
     $('#loading').hidden = false;
     $('.studio').inert = true;
     describe();
     save();
-    rendering ??= createView(pickChair);
+    rendering ??= createView(pickChair, arrangements);
     view = await rendering;
     if (pending !== request) return;
     // Request a landscape preset. The renderer adapts it to the live canvas,
     // including portrait phones. Keep seating stable as estimates change.
     const next = await buildVenue(id, view.THREE, {
-      monogram: state.monogram, aspect: 1.86, fov: 42, guestCount: id === 'cellar' ? 90 : undefined,
+      monogram: state.monogram, aspect: 1.86, fov: 42, tablePlan,
     });
     if (pending !== request) return disposeRoom(next);
     pending = null;
@@ -626,12 +846,13 @@ export function createStudio({ state, directory, save, toast, icon, escapeHTML, 
       chairIds.add(chair.id);
       directory.labels.set(chair.id, chair.label);
     }
-    view.setRoom(room, chairs, ceremony);
+    view.setRoom(room, chairs, ceremony, showPlan ?? arrangements.custom);
     describe();
     clearFilters();
     $('#loading').hidden = true;
     $('.studio').inert = false;
     save();
+    onChange();
   }
   function prepare() {
     if (!room && !pending) loadingRoom = load(state.venue);
@@ -666,6 +887,7 @@ export function createStudio({ state, directory, save, toast, icon, escapeHTML, 
     async findGuest(guest) {
       await prepare();
       if (!room || $('#seating').hidden) return;
+      arrangements.finish();
       if (!$('#mode3d').disabled) $('#mode3d').click();
       const chair = chairs.find(c => c.id === directory.seat(guest));
       if (chair) locate(chair);
@@ -689,7 +911,7 @@ export function createStudio({ state, directory, save, toast, icon, escapeHTML, 
 
 // Render from the venue contract in both views. A browser without WebGL can
 // still edit, import and print the same seats using the floor plan.
-async function createView(edit) {
+async function createView(edit, arrangements) {
   const stage = $('#stage'), canvas = $('#scene'), map = $('#map'), badges = $('#badges');
   const mode2 = $('#mode2d'), mode3 = $('#mode3d'), cameras = $('#cameras');
   const select = cameras.querySelector('select');
@@ -703,7 +925,7 @@ async function createView(edit) {
     ]);
     THREE = T;
     if (canvas.getContext('webgl2', { antialias: true, alpha: true })) {
-      scene = createScene(T, OrbitControls, canvas, drawBadges, pick);
+      scene = createScene(T, OrbitControls, canvas, drawBadges, pick, arrangements);
     }
   } catch {
     // The 2D plan has no external dependencies.
@@ -712,6 +934,12 @@ async function createView(edit) {
     mode3.disabled = true;
     mode3.title = '3D requires WebGL 2 and a connection to the Three.js library.';
     $('#help').textContent = '3D unavailable · Select a chair in the floor plan';
+  }
+
+  const defaultHelp = $('#help').innerHTML;
+  function showHelp() {
+    const text = use3D ? 'Drag a table number to move it. Drag the floor to orbit.' : 'Drag a table to move it';
+    $('#help').innerHTML = arrangements.editing ? text : defaultHelp;
   }
 
   function pick(chair, point) {
@@ -765,6 +993,8 @@ async function createView(edit) {
 
   function viewMode(three) {
     use3D = three;
+    showHelp();
+    $('#table-labels').hidden = !three || !arrangements.editing;
     canvas.hidden = cameras.hidden = !three;
     map.hidden = three;
     rows.hidden = three || !ceremonyPlan;
@@ -781,8 +1011,14 @@ async function createView(edit) {
     plan.svg.removeAttribute('style');
     drawBadges();
   }
-  rows.onclick = () => setPlan(plan === receptionPlan ? ceremonyPlan : receptionPlan);
-  mode3.onclick = () => viewMode(true);
+  rows.onclick = () => {
+    arrangements.finish();
+    setPlan(plan === receptionPlan ? ceremonyPlan : receptionPlan);
+  };
+  mode3.onclick = () => {
+    viewMode(true);
+    scene.update(seats, highlighted);
+  };
   mode2.onclick = () => viewMode(false);
   function preset(name) {
     select.value = name;
@@ -826,17 +1062,31 @@ async function createView(edit) {
   return {
     THREE,
     resize,
-    setRoom(next, dining, ceremony) {
+    selectTable() {
+      if (arrangements.editing && plan === ceremonyPlan) setPlan(receptionPlan);
+      receptionPlan.selectTable();
+      showHelp();
+      $('#table-labels').hidden = !use3D || !arrangements.editing;
+      scene?.selectTable();
+    },
+    moveTable(table) {
+      receptionPlan.moveTable(table);
+      if (use3D) scene.moveTable();
+      else drawBadges();
+    },
+    setRoom(next, dining, ceremony, showPlan) {
       disposeRoom(room);
       room = next;
       chairs = [...dining, ...ceremony];
       names = false;
-      receptionPlan = floorPlan(room, dining, pick);
+      receptionPlan = floorPlan(room, dining, pick, false, arrangements);
       ceremonyPlan = ceremony.length ? floorPlan(room, ceremony, pick, true) : null;
       setPlan(receptionPlan);
       rows.hidden = use3D || !ceremonyPlan;
       select.querySelector('[value=ceremony]').hidden = !ceremonyPlan;
+      if (showPlan) viewMode(false);
       scene?.setRoom(room, chairs);
+      this.selectTable();
       select.value = 'overview';
       cameras.querySelector('span').textContent = 'Overview';
       tip.hidden = true;
@@ -879,13 +1129,15 @@ async function createView(edit) {
   };
 }
 
-function floorPlan(room, chairs, pick, ceremony = false) {
+function floorPlan(room, chairs, pick, ceremony = false, arrangements) {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const { halfWidth, halfDepth, obstacles } = rooms[room.id];
   const xs = chairs.map(c => c.x), zs = chairs.map(c => c.z);
-  const radius = ceremony ? .64 : room.tables.find(t => t.radius)?.radius || 1;
-  const left = Math.min(...xs) - 1.5 * radius, top = Math.min(...zs) - 1.6 * radius;
-  const width = Math.max(...xs) + 1.5 * radius - left;
-  const height = Math.max(...zs) + 1.3 * radius - top;
+  const radius = ceremony ? .64 : .762;
+  const left = ceremony ? Math.min(...xs) - 1 : -halfWidth - .25;
+  const top = ceremony ? Math.min(...zs) - 1 : -halfDepth - .25;
+  const width = ceremony ? Math.max(...xs) + 1 - left : -2 * left;
+  const height = ceremony ? Math.max(...zs) + 1 - top : -2 * top;
   svg.setAttribute('viewBox', [left, top, width, height].join(' '));
   function shape(kind, attrs, parent = svg) {
     const el = document.createElementNS(svg.namespaceURI, kind);
@@ -893,38 +1145,99 @@ function floorPlan(room, chairs, pick, ceremony = false) {
     parent.append(el);
     return el;
   }
-  function text(x, z, label, size) {
-    const el = shape('text', { x, y: z, 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+  function text(x, z, label, size, parent) {
+    const el = shape('text', { x, y: z, 'text-anchor': 'middle', 'dominant-baseline': 'central' }, parent);
     el.textContent = label;
     el.style.fontSize = size + 'px';
     el.style.fontWeight = 600;
+    return el;
   }
-  shape('rect', { x: left + .1, y: top + .1, width: width - .2, height: height - .2,
-    rx: .35, class: 'boundary' });
-  const dance = room.zones.find(z => /dance/i.test(z.label + z.id));
-  if (ceremony) text(left + width / 2, top + .5 * radius, 'Ceremony', .38 * radius);
-  else if (dance) text(dance.pos[0], dance.pos[2], 'Dance floor', .29 * radius);
-  for (const table of ceremony ? [] : room.tables) {
-    const { x, z, width: w, depth, rotation = 0 } = table;
-    if (table.shape === 'round') {
-      shape('circle', { cx: x, cy: z, r: table.radius || radius, class: 'table' });
-    } else {
-      shape('rect', { x: x - w / 2, y: z - depth / 2, width: w, height: depth,
-        rx: .12, class: 'table', transform: `rotate(${-rotation * 180 / Math.PI} ${x} ${z})` });
+  shape('rect', { x: left + .25, y: top + .25, width: width - .5, height: height - .5,
+    rx: .25, class: 'boundary' });
+  if (ceremony) text(left + width / 2, top + .53, 'Ceremony', .28);
+  else for (const { id, label, x, z, width: w, depth: d } of obstacles) {
+    if (id === 'sweetheart') continue;
+    const zone = shape('g', { class: 'landmark ' + id, transform: `translate(${x} ${z})` });
+    shape('rect', { x: -w / 2, y: -d / 2, width: w, height: d, rx: id === 'cake' ? w / 2 : .13 }, zone);
+    if (id === 'dance') {
+      shape('rect', { x: .16 - w / 2, y: .16 - d / 2, width: w - .32, height: d - .32, rx: .07 }, zone);
+      text(0, -.35, $('#monogram').textContent, .89, zone);
+      text(0, .49, label.toUpperCase(), .36, zone);
+    } else if (label) {
+      const caption = text(0, 0, label, id === 'cake' ? .32 : .4, zone);
+      if (w < d) caption.setAttribute('transform', 'rotate(-90)');
     }
-    const scale = table.shape === 'rect' ? Math.min(.32, w / radius / table.label.length * 1.7) : .33;
-    text(x, z, table.label.replace(/sweetheart table/i, 'Sweetheart'), radius * scale);
   }
-  const nodes = new Map();
+  const nodes = new Map(), tableNodes = new Map();
+  const translate = ({ x, z }) => `translate(${x} ${z})`;
+  for (const table of ceremony ? [] : room.tables) {
+    const { width: w, depth } = table;
+    const { number } = table;
+    const tableNode = shape('g', { transform: translate(table) });
+    if (table.shape === 'round') {
+      shape('circle', { r: table.radius || radius, class: 'table' }, tableNode);
+      text(0, 0, number, .64, tableNode);
+    } else {
+      shape('rect', { x: -w / 2, y: -depth / 2, width: w, height: depth, rx: .12, class: 'table' }, tableNode);
+      text(0, 0, table.label.replace(/sweetheart table/i, 'Sweetheart'), w < 2.5 ? .3 : .43, tableNode);
+    }
+    if (!number) continue;
+    tableNodes.set(table, tableNode);
+    tableNode.dataset.table = number;
+    tableNode.setAttribute('aria-label', table.label + ', ' + table.chairs.length + ' seats. Drag or use arrow keys to move.');
+
+    // Use the inverse SVG transform so the grab offset stays fixed through
+    // zoom, scrolling, expanded view and touch input.
+    const point = e => new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
+    let drag;
+    // Mobile browsers can ignore touch-action on SVG shapes. Suppress native
+    // panning only on the tabletop so the rest of the plan stays scrollable.
+    tableNode.addEventListener('touchstart', e => {
+      if (arrangements.editing && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    tableNode.onpointerdown = e => {
+      if (!arrangements.editing || !e.isPrimary || e.button !== 0) return;
+      e.preventDefault();
+      arrangements.select(number);
+      const start = point(e);
+      drag = { id: e.pointerId, dx: start.x - table.x, dz: start.y - table.z };
+      tableNode.setPointerCapture(e.pointerId);
+      tableNode.classList.add('moving');
+    };
+    tableNode.onpointermove = e => {
+      if (drag?.id !== e.pointerId) return;
+      const { x, y } = point(e);
+      arrangements.move(table, x - drag.dx, y - drag.dz);
+    };
+    tableNode.onpointerup = tableNode.onpointercancel = tableNode.onlostpointercapture = e => {
+      if (drag?.id !== e.pointerId) return;
+      drag = null;
+      tableNode.classList.remove('moving');
+      arrangements.save();
+    };
+    tableNode.onclick = () => { if (arrangements.editing) arrangements.select(number); };
+    tableNode.onkeydown = e => {
+      if (!arrangements.editing) return;
+      const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+      const step = directions[e.key];
+      if (!step && !['Enter', ' '].includes(e.key)) return;
+      e.preventDefault();
+      arrangements.select(number);
+      if (step) {
+        arrangements.move(table, table.x + step[0] * .15, table.z + step[1] * .15);
+        arrangements.save();
+      }
+    };
+  }
   for (const chair of chairs) {
     const node = shape('g', {
       role: 'button', tabindex: 0, 'data-chair': chair.id, transform: `translate(${chair.x} ${chair.z})`,
     });
-    const r = radius * .31;
-    shape('circle', { r: r * 1.34, class: 'hit' }, node);
+    const r = radius * .315;
+    shape('circle', { r: r * 1.22, class: 'hit' }, node);
     shape('circle', { r, class: 'chair' }, node);
     const num = shape('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' }, node);
-    num.style.fontSize = radius * .33 + 'px';
+    num.style.fontSize = radius * .35 + 'px';
     num.textContent = chair.seatNumber;
     const tag = shape('circle', { r: .14 * radius, cx: r * .73, cy: -r * .73 }, node);
     nodes.set(chair, { node, tag });
@@ -941,6 +1254,22 @@ function floorPlan(room, chairs, pick, ceremony = false) {
   return {
     svg,
     includes: chair => nodes.has(chair),
+    selectTable() {
+      svg.classList.toggle('editing', arrangements.editing);
+      for (const [table, node] of tableNodes) {
+        if (arrangements.editing) {
+          node.setAttribute('aria-pressed', table.number === arrangements.selected);
+          node.setAttribute('role', 'button');
+          node.setAttribute('tabindex', 0);
+        } else {
+          for (const attr of ['aria-pressed', 'role', 'tabindex']) node.removeAttribute(attr);
+        }
+      }
+    },
+    moveTable(table) {
+      tableNodes.get(table).setAttribute('transform', translate(table));
+      for (const chair of table.chairs) nodes.get(chair).node.setAttribute('transform', translate(chair));
+    },
     project(chair, rect) {
       const bounds = nodes.get(chair).node.getBoundingClientRect();
       return { x: bounds.left + bounds.width / 2 - rect.left, y: bounds.top - rect.top, visible: true };
@@ -971,7 +1300,7 @@ function disposeRoom(room) {
   resources.forEach(resource => resource.dispose());
 }
 
-function createScene(T, OrbitControls, canvas, drawBadges, pick) {
+function createScene(T, OrbitControls, canvas, drawBadges, pick, arrangements) {
   const renderer = new T.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
   const camera = new T.PerspectiveCamera(42, 1, .05, 500);
@@ -1002,6 +1331,7 @@ function createScene(T, OrbitControls, canvas, drawBadges, pick) {
   function render() {
     if (!room || canvas.hidden || !canvas.clientWidth) return;
     renderer.render(scene, camera);
+    positionLabels();
     drawBadges();
   }
   controls.addEventListener('change', render);
@@ -1025,11 +1355,88 @@ function createScene(T, OrbitControls, canvas, drawBadges, pick) {
     }
     pick(chair, event);
   }
-  function find(event) {
+  // A numbered handle sits on each tabletop when editing. Projecting onto
+  // the same horizontal plane for the entire gesture avoids camera-angle drift.
+  const labels = $('#table-labels');
+  const tabletop = new T.Plane(new T.Vector3(0, 1, 0), -.78);
+  const center = new T.Vector3();
+  let handles = [], drag;
+  function positionLabels() {
+    if (labels.hidden) return;
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    for (const handle of handles) {
+      const { table, tag } = handle;
+      center.set(table.x, .78, table.z).project(camera);
+      handle.x = (1 + center.x) * width / 2;
+      handle.y = (1 - center.y) * height / 2;
+      tag.hidden = Math.abs(center.z) > 1;
+      tag.style.transform = `translate(${handle.x}px,${handle.y}px) translate(-50%,-50%)`;
+    }
+  }
+  function selectTable() {
+    for (const { table, tag } of handles) tag.classList.toggle('selected', table.number === arrangements.selected);
+    positionLabels();
+  }
+  function setRay(event) {
     const bounds = canvas.getBoundingClientRect();
     pointer.set((event.clientX - bounds.left) / bounds.width * 2 - 1,
       1 - (event.clientY - bounds.top) / bounds.height * 2);
     ray.setFromCamera(pointer, camera);
+    return bounds;
+  }
+  function startMove(event) {
+    if (!arrangements.editing || !event.isPrimary || event.button !== 0) return;
+    const bounds = setRay(event);
+    const point = ray.ray.intersectPlane(tabletop, new T.Vector3());
+    if (!point) return;
+    let match, nearest = Infinity;
+    for (const { table, x, y, tag } of handles) {
+      if (tag.hidden) continue;
+      const distance = Math.hypot(event.clientX - bounds.left - x, event.clientY - bounds.top - y);
+      const dx = point.x - table.x, dz = point.z - table.z;
+      const inside = table.radius ? Math.hypot(dx, dz) <= table.radius :
+        Math.abs(dx) <= table.width / 2 && Math.abs(dz) <= table.depth / 2;
+      if (distance < nearest && (inside || distance <= (event.pointerType === 'touch' ? 18 : 13))) {
+        match = { table, dx, dz, id: event.pointerId };
+        nearest = distance;
+      }
+    }
+    if (!match) return;
+    // Intercept the down event before OrbitControls captures this pointer.
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    cancelAnimationFrame(flight);
+    down = null;
+    controls.enabled = false;
+    canvas.setPointerCapture(event.pointerId);
+    drag = match;
+    hoverChair(null);
+    canvas.style.cursor = 'grabbing';
+    arrangements.select(drag.table.number);
+  }
+  function endMove(event) {
+    if (!drag || (event && event.pointerId !== drag.id)) return;
+    event?.stopImmediatePropagation();
+    const id = drag.id;
+    drag = null;
+    controls.enabled = true;
+    canvas.style.cursor = 'grab';
+    if (canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    arrangements.save();
+  }
+  canvas.addEventListener('pointerdown', startMove, true);
+  canvas.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    event.stopImmediatePropagation();
+    setRay(event);
+    const point = ray.ray.intersectPlane(tabletop, new T.Vector3());
+    if (point) arrangements.move(drag.table, point.x - drag.dx, point.z - drag.dz);
+  }, true);
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) {
+    canvas.addEventListener(type, endMove, true);
+  }
+  function find(event) {
+    setRay(event);
     const hit = ray.intersectObjects(meshes, true)[0];
     for (let object = hit?.object; object; object = object.parent) {
       if (object.userData.chairId) return chairs.find(c => c.id === object.userData.chairId);
@@ -1106,14 +1513,26 @@ function createScene(T, OrbitControls, canvas, drawBadges, pick) {
     else render();
   }
   return {
-    go, resize,
+    go, resize, selectTable,
+    moveTable() {
+      const current = chairs.find(c => c.id === highlighted);
+      if (current) marker.position.set(current.x, .07, current.z);
+      render();
+    },
     zoom(factor) {
       overview = false;
       const offset = camera.position.clone().sub(controls.target).divideScalar(factor);
       fly(offset.add(controls.target).toArray(), controls.target.toArray());
     },
     setRoom(next, nextChairs) {
+      endMove();
       cancelAnimationFrame(flight);
+      handles = next.tables.filter(t => t.number).map(table => {
+        const tag = document.createElement('span');
+        tag.textContent = table.number;
+        return { table, tag };
+      });
+      labels.replaceChildren(...handles.map(h => h.tag));
       if (room) scene.remove(room.group);
       room = next;
       chairs = nextChairs;

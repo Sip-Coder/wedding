@@ -1,7 +1,7 @@
-import { venues } from './venues/registry.js?v=4';
+import { venues } from './venues/registry.js?v=5';
 import {
   createDirectory, createStudio, validDirectory, groups, ungrouped, dot, dietary, downloadFile,
-} from './seating.js?v=4';
+} from './seating.js?v=5';
 
 const paths = {
   userPlus: 'M15 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M12.5 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM19 7v6m-3-3h6',
@@ -11,6 +11,7 @@ const paths = {
   utensils: 'M3 3v5a4 4 0 0 0 8 0V3M7 3v18M20 21V3c-4 0-5 5-5 10h5',
   cloud: 'M6 18a5 5 0 0 1-1-9.9A7 7 0 0 1 18.4 10 4.2 4.2 0 0 1 18 18M8 14l3 3 5-6',
   settings: 'M10 2h4l.7 2.6 2.2 1.3 2.7-.7 2 3.5-2 2V13l2 2.2-2 3.5-2.7-.7-2.2 1.3L14 22h-4l-.7-2.7L7 18l-2.6.7-2-3.5 2-2.2v-2.3l-2-2 2-3.5 2.6.7 2.3-1.3ZM15.4 12a3.4 3.4 0 1 1-6.8 0 3.4 3.4 0 0 1 6.8 0',
+  move: 'M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3M12 3v18m-3-3 3 3 3-3M9 6l3-3 3 3',
   pencil: 'm15 5 4 4M4 16 17 3a2.8 2.8 0 1 1 4 4L8 20l-5 1Z',
   calendar: 'M3 7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM7 2v6m10-6v6M3 11h18',
   pin: 'M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 0 1 16 0Zm-5 0a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
@@ -61,7 +62,7 @@ const key = 'evermore.planner.v2';
 let storageBlocked = false;
 const state = {
   groom: 'Alan Soran', bride: 'Hailey Schrimpf', date: '2027-10', guests: 90,
-  venue: 'terrace', chosen: null, names: true, rooms: {}, planner: {},
+  venue: 'garden', chosen: null, names: true, rooms: {}, planner: {},
 };
 try {
   // Leave the v1 snapshot untouched for rollback. Only upgrade once.
@@ -74,7 +75,7 @@ try {
 } catch {
   storageBlocked = true;
 }
-if (!venues.some(v => v.id === state.venue)) state.venue = 'terrace';
+if (!venues.some(v => v.id === state.venue)) state.venue = 'garden';
 if (!venues.some(v => v.id === state.chosen)) state.chosen = null;
 const directory = createDirectory(state);
 
@@ -223,7 +224,8 @@ function createGuestList() {
     $('#guest-room').innerHTML = icon('pin', 15) + venue();
     visible = state.people.filter(matches).reverse();
     $('#guest-result').textContent = `${visible.length}${filtered ? ' of ' + state.people.length : ''} guests · ${visible.filter(g => directory.seat(g)).length} seated`;
-    $('#guest-export').disabled = !visible.length;
+    $('#guest-export').disabled = $('#guest-print').disabled = !visible.length;
+    $('#guest-print').title = 'Print ' + visible.length + ' displayed guests';
     $('#guest-export').title = 'Export ' + visible.length + ' displayed guests';
 
     results.innerHTML = visible.map((guest, i) => {
@@ -328,6 +330,28 @@ function createGuestList() {
       studio.findGuest(guest);
     } else studio.editGuest(guest);
   };
+  $('#guest-print').onclick = () => window.print();
+  window.addEventListener('beforeprint', () => {
+    if ($('#guests').hidden) return;
+    const count = visible.length;
+    const cell = value => escapeHTML(value || '—');
+    $('#guest-paper').innerHTML = `<h1>Guest list</h1>
+      <p>${cell(state.groom)} &amp; ${cell(state.bride)} · ${cell($('#date').textContent)} · ${venue()}
+        · ${count} of ${state.people.length} guests</p>
+      <table>
+        <thead><tr><th>Name / Group</th><th>RSVP</th><th>Table &amp; Seat</th>
+          <th>Meal / Allergies</th><th>Email / Phone</th><th>Mailing address</th><th>Thank-you</th><th>Notes</th>
+        </tr></thead>
+        <tbody>${visible.map(g => `<tr>
+          <td><strong>${cell(g.name)}</strong><br>${cell(groups[g.side][0])}${g.child ? '<br>Child ≤4' : ''}</td>
+          <td>${cell(g.rsvp)}</td><td>${cell(directory.label(g) || 'Unassigned')}</td>
+          <td>${cell(g.meal)}${dietary(g) ? '<br><strong>' + cell(dietary(g)) + '</strong>' : ''}</td>
+          <td>${cell(g.email)}<br>${cell(g.phone)}</td><td>${cell(g.address)}</td>
+          <td>${g.thanked ? 'Sent' : 'Not sent'}</td><td>${cell(g.notes)}</td>
+        </tr>`).join('')}</tbody>
+      </table>`;
+  });
+  window.addEventListener('afterprint', () => $('#guest-paper').replaceChildren());
   $('#guest-export').onclick = () => {
     downloadFile('guest-list-' + state.venue + '.csv', [
       ['Full name', 'Group', 'RSVP', 'Child 4 & under', 'Meal', 'Allergies and dietary notes', 'Venue',

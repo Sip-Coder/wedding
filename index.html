@@ -7,14 +7,14 @@
   <title>Alan Soran &amp; Hailey Schrimpf · Sunset Gardens Wedding Planner</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40' fill='none' stroke='%236D28D9' stroke-width='3'%3E%3Ccircle cx='14' cy='24' r='12'/%3E%3Ccircle cx='26' cy='24' r='12'/%3E%3Cpath d='M20 1v6M11 4l3 4M29 4l-3 4'/%3E%3C/svg%3E">
   <link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-  <link rel="stylesheet" href="./styles.css?v=4">
+  <link rel="stylesheet" href="./styles.css?v=5">
   <script type="importmap">
     {"imports": {
       "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
       "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
     }}
   </script>
-  <script type="module" src="./js/app.js?v=4"></script>
+  <script type="module" src="./js/app.js?v=5"></script>
 </head>
 <body>
   <header class="topbar">
@@ -58,6 +58,13 @@
   <main class="wrap">
     <section id="seating" aria-label="3D Venues &amp; Seating">
       <div id="venues" role="group" aria-label="Explore venues"></div>
+      <div class="arrangements">
+        <div class="arrangement-title">
+          <h2 id="arrangement-title">Table arrangements</h2>
+          <small id="table-summary" aria-live="polite"></small>
+        </div>
+        <div id="layouts" role="group" aria-labelledby="arrangement-title"></div>
+      </div>
       <div class="studio">
         <div class="viewer panel">
           <div class="viewer-head">
@@ -70,11 +77,29 @@
               <button id="mode2d" data-icon="plan" aria-pressed="false">2D Plan</button>
             </div>
           </div>
+          <div id="arrangement-tools">
+            <div class="preset-tools">
+              <button id="edit-tables" aria-pressed="false" aria-controls="table-tools"></button>
+              <span id="layout-hint"></span>
+              <select id="start-preset" aria-label="Start from preset" hidden>
+                <option value="" disabled selected>Start from preset</option>
+              </select>
+              <button id="layout-reset" data-icon="reset">Reset layout</button>
+            </div>
+            <div id="table-tools" hidden>
+              <label>Seats per table<select id="all-seats" aria-label="Seats per table for all guest tables"></select></label>
+              <label>Selected table<select id="selected-table"></select></label>
+              <label>Seats<select id="table-seats" aria-label="Seats at selected table"></select></label>
+              <button id="table-add" class="primary" data-icon="plus">Add table</button>
+              <button id="table-remove" data-icon="minus">Remove table</button>
+            </div>
+          </div>
           <div id="seat-prompt" hidden><span></span><button type="button">Cancel</button></div>
           <div id="stage">
             <canvas id="scene" aria-label="Interactive venue. Drag to orbit, pinch or scroll to zoom. Select any chair to name it. Use the 2D plan for keyboard access."></canvas>
             <div id="map" hidden></div>
             <div id="badges"></div>
+            <div id="table-labels" aria-hidden="true" hidden></div>
             <div id="tip" role="tooltip" hidden></div>
             <div class="scene-tools">
               <label class="float-control" data-icon="camera" id="cameras">
@@ -145,6 +170,7 @@
         <div class="directory-actions">
           <button id="bulk-open" data-icon="users">Bulk add names</button>
           <button id="guest-export" data-icon="download">Export CSV</button>
+          <button id="guest-print" data-icon="print">Print Guest List</button>
         </div>
       </header>
       <form id="quick-add" class="panel">
@@ -271,6 +297,7 @@
   </dialog>
   <div id="toast" role="status" hidden></div>
   <div id="paper"></div>
+  <div id="guest-paper"></div>
   <noscript>Enable JavaScript to use your wedding planner.</noscript>
 </body>
 </html>

@@ -53,6 +53,14 @@ function modelKit(T, name) {
     return obj;
   }
 
+  // Batch a movable table in its own coordinates so one transform moves
+  // the linen, place settings, decorations, chairs and contact shadows.
+  function movable(label, x, z) {
+    const root = node(group, label, x, 0, z);
+    sections.add(root);
+    return root;
+  }
+
   // Use the renderer's per-camera LOD pass. No dependency on the host's
   // animation loop, even when orbiting between plan view and the interior.
   function cut(parent, label, test) {
@@ -209,7 +217,7 @@ function modelKit(T, name) {
     const groups = new Map();
     const inverse = section.matrixWorld.clone().invert();
     const collect = obj => {
-      if (obj.isLOD || obj.userData.chairId) return;
+      if (sections.has(obj) || obj.isLOD || obj.userData.chairId) return;
       if (obj.isMesh) {
         const material = styles.get(obj.material) || obj.material;
         if (!groups.has(material)) groups.set(material, new Map());
@@ -268,7 +276,7 @@ function modelKit(T, name) {
   }
 
   const k = {
-    T, group, node, cut, add, box, ball, cyl, rod, beam, ring, glow, shadow, shape,
+    T, group, node, movable, cut, add, box, ball, cyl, rod, beam, ring, glow, shadow, shape,
     lit, bright, polished, prototype, finish, light
   };
   k.flowers = (...args) => bouquet(k, ...args);
@@ -466,17 +474,17 @@ function chairGeometry(k, style) {
   });
 }
 
-function placeChair(k, table, style, x, z, rotation) {
+function placeChair(k, parent, table, style, x, z, rotation) {
   const seatNumber = table.chairs.length + 1;
   const id = table.id + '-c' + seatNumber;
   const material = new k.T.MeshStandardMaterial({ vertexColors: true, roughness: .64 });
   material.name = 'seat';
-  const mesh = k.add(k.group, material, chairGeometry(k, style), x, 0, z);
+  const mesh = k.add(parent, material, chairGeometry(k, style), x, 0, z);
   mesh.name = id;
   mesh.rotation.y = rotation;
   Object.assign(mesh.userData, { chairId: id, tableId: table.id, seatNumber, isSeat: true });
-  table.chairs.push({ id, seatNumber, x, z, mesh });
-  k.shadow(k.group, x, .012, z, .97, .97, .45);
+  table.chairs.push({ id, seatNumber, x: parent.position.x + x, z: parent.position.z + z, mesh });
+  k.shadow(parent, x, .012, z, .97, .97, .45);
 }
 
 // The waved hem is modelled into the fabric rather than printed onto a cone.
@@ -498,7 +506,7 @@ function linen(k, parent, radius) {
   k.cyl(parent, 0xffffff, 0, .745, 0, radius + .004, .04, radius + .01, 48);
 }
 
-function placeSetting(k, parent, x, z, angle) {
+function placeSetting(k, parent, x, z, angle, scale = 1) {
   const { T, shape, prototype, cyl, box, add } = k;
   const geo = prototype('setting', p => {
     cyl(p, GOLD, 0, .007, 0, .151, .014, .144, 20);
@@ -513,7 +521,9 @@ function placeSetting(k, parent, x, z, angle) {
     cyl(p, 0xd9e5e1, .131, .112, -.145, .034, .074, .022, 8);
   });
   const material = shape('porcelain', () => new T.MeshStandardMaterial({ vertexColors: true }));
-  add(parent, material, geo, x, .766, z).rotation.y = angle;
+  const setting = add(parent, material, geo, x, .766, z);
+  setting.rotation.y = angle;
+  setting.scale.setScalar(scale);
 }
 
 function candle(k, p, x, z, h) {
@@ -527,24 +537,31 @@ function candle(k, p, x, z, h) {
   glow(p, x, .798 + h, z, .42, .69);
 }
 
-function addTable(k, room, type, x, z, seats, rotation = 0) {
+function addTable(k, room, type, x, z, seats, index = room.tables.length) {
   const round = type === 'round', couple = type === 'sweetheart';
-  const index = room.tables.length;
   const id = room.id + '-' + (couple ? type : 't' + index);
   const radius = .762;
   const width = couple ? 1.86 : 4.18, depth = couple ? .8 : 1;
   const label = couple ? 'Sweetheart Table' : (round ? 'Table ' : 'Farm Table ') + index;
   const table = {
-    id, label, shape: round ? 'round' : 'rect', x, z, rotation,
+    id, label, number: couple ? undefined : index, shape: round ? 'round' : 'rect', x, z, rotation: 0,
     ...(round ? { radius } : { width, depth }), chairs: []
   };
   room.tables.push(table);
   const style = { sunset: 'wood', cellar: 'walnut', 'side-yard': 'chiavari' }[room.id];
-  const p = k.node(k.group, label, x, 0, z, rotation);
+  const p = couple ? k.node(k.group, label, x, 0, z) : k.movable(label, x, z);
   const { box, cyl, beam, flowers, shadow } = k;
-  const cos = Math.cos(rotation), sin = Math.sin(rotation);
-  function seat(u, v, angle) {
-    placeChair(k, table, style, x + u * cos + v * sin, z - u * sin + v * cos, rotation + angle);
+  if (!couple) {
+    table.moveTo = (nextX, nextZ) => {
+      table.x = nextX;
+      table.z = nextZ;
+      p.position.set(nextX, 0, nextZ);
+      for (const chair of table.chairs) {
+        chair.x = nextX + chair.mesh.position.x;
+        chair.z = nextZ + chair.mesh.position.z;
+      }
+      p.updateMatrixWorld(true);
+    };
   }
 
   if (round) {
@@ -553,8 +570,8 @@ function addTable(k, room, type, x, z, seats, rotation = 0) {
     for (let j = 0; j < seats; j++) {
       const a = TAU * j / seats + Math.PI / 8;
       const u = Math.sin(a), v = Math.cos(a);
-      seat(1.046 * u, 1.046 * v, a + Math.PI);
-      placeSetting(k, p, u * .555, v * .555, a);
+      placeChair(k, p, table, style, 1.046 * u, 1.046 * v, a + Math.PI);
+      placeSetting(k, p, u * .555, v * .555, a, Math.min(1, 9 / seats));
     }
     if (style === 'chiavari' && index % 2 === 1) {
       for (const s of SIDES) {
@@ -593,10 +610,10 @@ function addTable(k, room, type, x, z, seats, rotation = 0) {
   for (const s of SIDES) {
     box(p, 0xc6a4d7, s * (width / 2 + .008), .466, couple ? .212 : 0, .016, .606, .292);
     if (couple && s > 0) continue;
-    const count = couple ? 2 : 6;
+    const count = couple ? 2 : s < 0 ? Math.ceil(seats / 2) : Math.floor(seats / 2);
     for (let j = 0; j < count; j++) {
-      const u = (j - (count - 1) / 2) * (couple ? .79 : .685);
-      seat(u, s * (depth / 2 + .28), s > 0 ? Math.PI : 0);
+      const u = (j - (count - 1) / 2) * (couple ? .79 : 4.11 / count);
+      placeChair(k, p, table, style, u, s * (depth / 2 + .28), s > 0 ? Math.PI : 0);
       placeSetting(k, p, u, s * (depth / 2 - .2), s > 0 ? 0 : Math.PI);
     }
   }
@@ -1545,14 +1562,18 @@ function complete(k, room, opts) {
   return room;
 }
 
-// A 60" round takes up to eight. Fill the same anchors in order and split
-// partial loads evenly instead of leaving a lone guest at a new table.
-function rounds(k, room, positions, seats) {
-  const n = Math.ceil(seats / 8);
-  for (let i = 0; i < n; i++) {
-    const [x, z] = positions[i];
-    addTable(k, room, 'round', x, z, Math.floor(seats / n) + (i < seats % n ? 1 : 0));
+function guestTables(k, room, plan) {
+  for (const { number, x, z, seats, shape } of plan) {
+    addTable(k, room, shape === 'rect' ? 'farm' : 'round', x, z, seats, number);
   }
+}
+
+// Standalone builders retain their original reception sizes and positions.
+function rounds(positions, seats) {
+  const n = Math.ceil(seats / 8);
+  return positions.slice(0, n).map(([x, z], i) => ({
+    x, z, seats: Math.floor(seats / n) + (i < seats % n ? 1 : 0)
+  }));
 }
 
 function receptionSize(opts, fallback, minimum) {
@@ -1574,10 +1595,10 @@ export function buildSunsetRoom(THREE, opts = {}) {
   addSunset(k);
   addChapel(k);
   addTable(k, room, 'sweetheart', 0, -4.76, 2);
-  rounds(k, room, [
+  guestTables(k, room, opts?.tablePlan ?? rounds([
     [-3.45, -3.19], [3.45, -3.19], [-3.45, .41], [3.45, .41],
     [-3.45, 4.01], [3.45, 4.01]
-  ], 48);
+  ], 48));
 
   // The same guests attend both events. Keep ceremony targets distinct
   // and group by pew so the reception headcount and table map stay correct.
@@ -1587,7 +1608,7 @@ export function buildSunsetRoom(THREE, opts = {}) {
     const row = { id: 'sunset-chapel-r' + (i + 1), label: 'Chapel Row ' + (i + 1), chairs: [] };
     for (const s of SIDES) {
       for (let j = 0; j < 3; j++) {
-        placeChair(k, row, 'cover', 10.1 + s * (1.18 + j * .58), z, Math.PI);
+        placeChair(k, k.group, row, 'cover', 10.1 + s * (1.18 + j * .58), z, Math.PI);
       }
       if (i % 2 === 0) {
         const x = 10.1 + s * .96;
@@ -1614,14 +1635,16 @@ export function buildCellarRoom(THREE, opts = {}) {
     ]);
   addCellar(k);
   addTable(k, room, 'sweetheart', 0, -6.36, 2);
-  for (const s of SIDES) addTable(k, room, 'farm', s * 4.71, -3.73, 12);
   // The photographic mixed layout is 24 + 48 + 2 = 74. The inner
   // pairs expand the two dining wings without closing the centre aisle.
-  rounds(k, room, [
-    [-6.37, -.48], [6.37, -.48], [-6.37, 2.85], [6.37, 2.85],
-    [-6.37, 6.18], [6.37, 6.18], [-2.98, 6.18], [2.98, 6.18],
-    [-2.98, 2.85], [2.98, 2.85]
-  ], receptionSize(opts, 74, 50) - 26);
+  guestTables(k, room, opts?.tablePlan ?? [
+    ...SIDES.map(s => ({ shape: 'rect', x: s * 4.71, z: -3.73, seats: 12 })),
+    ...rounds([
+      [-6.37, -.48], [6.37, -.48], [-6.37, 2.85], [6.37, 2.85],
+      [-6.37, 6.18], [6.37, 6.18], [-2.98, 6.18], [2.98, 6.18],
+      [-2.98, 2.85], [2.98, 2.85]
+    ], receptionSize(opts, 74, 50) - 26)
+  ]);
   return complete(k, room, opts);
 }
 
@@ -1638,11 +1661,11 @@ export function buildSideYardRoom(THREE, opts = {}) {
     ]);
   addSideYard(k);
   addTable(k, room, 'sweetheart', 0, -7.97, 2);
-  rounds(k, room, [
+  guestTables(k, room, opts?.tablePlan ?? rounds([
     [-3.78, -4.01], [3.78, -4.01], [-3.78, -.1], [3.78, -.1],
     [-3.78, 3.81], [3.78, 3.81], [-7.19, -1.42], [7.19, -4.01],
     [-7.19, 2.49], [7.19, -.1], [7.19, 3.81], [-7.19, 6.4], [3.78, 7.72]
-  ], receptionSize(opts, 90, 75) - 2);
+  ], receptionSize(opts, 90, 75) - 2));
   return complete(k, room, opts);
 }
 
